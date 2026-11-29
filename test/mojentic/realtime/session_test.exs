@@ -422,9 +422,10 @@ defmodule Mojentic.Realtime.SessionTest do
   defp shutdown_result(observations), do: {:error, observations}
 
   # Tool batches run in a background Task, so these events arrive asynchronously.
-  # Under full-suite load they can exceed ExUnit's 100ms default. This bound only
-  # caps how long a failure takes; each assertion still waits for the real message.
-  @tool_task_bound 2_000
+  # Under full-suite load on a busy host they have exceeded both ExUnit's 100ms
+  # default and a 2s bound. This bound only caps how long a failure takes; each
+  # assertion still waits for the real message, so a passing run is unaffected.
+  @tool_task_bound 10_000
 
   describe "tool batch dispatch" do
     test "function_call items are executed and outputs submitted" do
