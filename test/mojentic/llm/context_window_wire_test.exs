@@ -2,7 +2,7 @@ defmodule Mojentic.LLM.ContextWindowWireTest do
   use ExUnit.Case, async: false
 
   alias Mojentic.LLM.{CompletionConfig, Gateway, Message}
-  alias Mojentic.LLM.Gateways.{Ollama, OMLX, OpenAI}
+  alias Mojentic.LLM.Gateways.{Ollama, OMLX, OpenAIChatCompletions}
   alias Mojentic.TestSupport.{ContextWindowContract, ScriptedTransport}
 
   @external_resource "test/contracts/context_window_v1.json"
@@ -56,8 +56,8 @@ defmodule Mojentic.LLM.ContextWindowWireTest do
       # An HTTP Mox gateway with no expectations rejects any unexpected I/O.
       Application.put_env(:mojentic, :http_client, Mojentic.HTTPMock)
       expected = {:ok, ContextWindowContract.window(@row["window"])}
-      assert OpenAI.get_model_context_window(@row["model"]) == expected
-      assert Gateway.get_model_context_window(OpenAI, @row["model"]) == expected
+      assert OpenAIChatCompletions.get_model_context_window(@row["model"]) == expected
+      assert Gateway.get_model_context_window(OpenAIChatCompletions, @row["model"]) == expected
     end
   end
 
@@ -82,7 +82,8 @@ defmodule Mojentic.LLM.ContextWindowWireTest do
     end
   end
 
-  for gateway <- [Ollama, OMLX, OpenAI], operation <- [:complete, :object, :legacy, :events] do
+  for gateway <- [Ollama, OMLX, OpenAIChatCompletions],
+      operation <- [:complete, :object, :legacy, :events] do
     @gateway gateway
     @operation operation
     test "context-window-v1 #{@gateway} discovery leaves subsequent #{@operation} request unchanged" do
@@ -94,7 +95,7 @@ defmodule Mojentic.LLM.ContextWindowWireTest do
       response = ContextWindowContract.http(200, body)
 
       responses =
-        if @gateway == OpenAI,
+        if @gateway == OpenAIChatCompletions,
           do: [response, response],
           else: [response, ContextWindowContract.response(row), response]
 
@@ -121,7 +122,7 @@ defmodule Mojentic.LLM.ContextWindowWireTest do
       discovery = Enum.find(@contract["cases"], &(&1["provider"] == provider(gateway)))
 
       responses =
-        if gateway == OpenAI,
+        if gateway == OpenAIChatCompletions,
           do: [response, response],
           else: [response, ContextWindowContract.response(discovery), response]
 
@@ -186,7 +187,7 @@ defmodule Mojentic.LLM.ContextWindowWireTest do
 
   defp gateway("ollama"), do: Ollama
   defp gateway("omlx"), do: OMLX
-  defp gateway("openai"), do: OpenAI
+  defp gateway("openai"), do: OpenAIChatCompletions
   defp provider(Ollama), do: "ollama"
   defp provider(_), do: "omlx"
   defp response_provider(Ollama), do: "ollama"
@@ -205,7 +206,7 @@ defmodule Mojentic.LLM.ContextWindowWireTest do
         System.put_env("OMLX_HOST", endpoint <> "/")
         System.put_env("OMLX_API_KEY", "contract-key")
 
-      OpenAI ->
+      OpenAIChatCompletions ->
         System.put_env("OPENAI_API_ENDPOINT", endpoint <> "/v1")
         System.put_env("OPENAI_API_KEY", "contract-key")
     end

@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 echo 'request-fidelity-v1'
 git rev-parse HEAD
 sha256sum lib/mojentic/llm/completion_config.ex lib/mojentic/llm/chat_session.ex \
-  lib/mojentic/llm/broker.ex lib/mojentic/llm/gateways/{openai,openai_model_registry,ollama,omlx}.ex \
+  lib/mojentic/llm/broker.ex lib/mojentic/llm/gateways/{openai,openai_chat_completions,openai_service,openai_model_registry,ollama,omlx}.ex \
   lib/mojentic/tracer/tracer_events.ex mix.lock
 sha256sum test/contracts/request_fidelity_v1.json \
   test/mojentic/llm/immutable_request_wire_test.exs \

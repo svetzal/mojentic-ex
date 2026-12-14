@@ -1,10 +1,10 @@
-defmodule Mojentic.LLM.Gateways.OpenAITest do
+defmodule Mojentic.LLM.Gateways.OpenAIChatCompletionsTest do
   use ExUnit.Case, async: true
 
   import Mox
 
   alias Mojentic.LLM.CompletionConfig
-  alias Mojentic.LLM.Gateways.OpenAI
+  alias Mojentic.LLM.Gateways.OpenAIChatCompletions
   alias Mojentic.LLM.Message
 
   setup :verify_on_exit!
@@ -44,7 +44,7 @@ defmodule Mojentic.LLM.Gateways.OpenAITest do
         {:ok, %{status_code: 200, body: Jason.encode!(%{data: [%{embedding: [0.0, 1.0]}]})}}
       end)
 
-      assert {:ok, [first, second]} = OpenAI.calculate_embeddings(text, nil)
+      assert {:ok, [first, second]} = OpenAIChatCompletions.calculate_embeddings(text, nil)
       norm = :math.sqrt(8191 * 8191 + 100 * 100)
       assert_in_delta first, 8191 / norm, 1.0e-10
       assert_in_delta second, 100 / norm, 1.0e-10
@@ -55,7 +55,7 @@ defmodule Mojentic.LLM.Gateways.OpenAITest do
         {:ok, %{status_code: 200, body: Jason.encode!(%{data: [%{embedding: [3.0, 4.0]}]})}}
       end)
 
-      assert {:ok, [0.6, 0.8]} = OpenAI.calculate_embeddings("hello", nil)
+      assert {:ok, [0.6, 0.8]} = OpenAIChatCompletions.calculate_embeddings("hello", nil)
     end
   end
 
@@ -67,7 +67,14 @@ defmodule Mojentic.LLM.Gateways.OpenAITest do
           {:ok, %{status_code: 200, body: @completion}}
         end)
 
-        assert {:ok, _} = OpenAI.complete("gpt-4o", [Message.user("hi")], nil, config(format))
+        assert {:ok, _} =
+                 OpenAIChatCompletions.complete(
+                   "gpt-4o",
+                   [Message.user("hi")],
+                   nil,
+                   config(format)
+                 )
+
         assert_received {:body, body}
         assert_format(body, expected)
       end
@@ -78,7 +85,7 @@ defmodule Mojentic.LLM.Gateways.OpenAITest do
         expect_stream_body()
 
         "gpt-4o"
-        |> OpenAI.complete_stream([Message.user("hi")], nil, config(format))
+        |> OpenAIChatCompletions.complete_stream([Message.user("hi")], nil, config(format))
         |> Enum.to_list()
 
         assert_received {:body, body}
@@ -91,7 +98,7 @@ defmodule Mojentic.LLM.Gateways.OpenAITest do
         expect_stream_body()
 
         "gpt-4o"
-        |> OpenAI.complete_stream_events([Message.user("hi")], config(format))
+        |> OpenAIChatCompletions.complete_stream_events([Message.user("hi")], config(format))
         |> Enum.to_list()
 
         assert_received {:body, body}
@@ -157,7 +164,7 @@ defmodule Mojentic.LLM.Gateways.OpenAITest do
                {:completed, _}
              ] =
                "gpt-4o"
-               |> OpenAI.complete_stream([Message.user("hi")], nil, config(nil))
+               |> OpenAIChatCompletions.complete_stream([Message.user("hi")], nil, config(nil))
                |> Enum.to_list()
     end
 
@@ -197,7 +204,7 @@ defmodule Mojentic.LLM.Gateways.OpenAITest do
                {:completed, _}
              ] =
                "gpt-4o"
-               |> OpenAI.complete_stream([Message.user("hi")], nil, config(nil))
+               |> OpenAIChatCompletions.complete_stream([Message.user("hi")], nil, config(nil))
                |> Enum.to_list()
     end
 
@@ -208,7 +215,7 @@ defmodule Mojentic.LLM.Gateways.OpenAITest do
 
       assert [{:error, :econnrefused}] =
                "gpt-4o"
-               |> OpenAI.complete_stream([Message.user("hi")], nil, config(nil))
+               |> OpenAIChatCompletions.complete_stream([Message.user("hi")], nil, config(nil))
                |> Enum.to_list()
     end
   end
@@ -220,7 +227,12 @@ defmodule Mojentic.LLM.Gateways.OpenAITest do
       end)
 
       assert {:ok, response} =
-               OpenAI.complete_object("gpt-4o", [Message.user("hi")], @schema, config(nil))
+               OpenAIChatCompletions.complete_object(
+                 "gpt-4o",
+                 [Message.user("hi")],
+                 @schema,
+                 config(nil)
+               )
 
       assert response.object == %{}
       assert response.usage == %{"prompt_tokens" => 7, "completion_tokens" => 2}
@@ -236,7 +248,12 @@ defmodule Mojentic.LLM.Gateways.OpenAITest do
       end)
 
       assert {:ok, response} =
-               OpenAI.complete_object("gpt-4o", [Message.user("hi")], @schema, config(nil))
+               OpenAIChatCompletions.complete_object(
+                 "gpt-4o",
+                 [Message.user("hi")],
+                 @schema,
+                 config(nil)
+               )
 
       assert response.usage == nil
       assert response.model == nil

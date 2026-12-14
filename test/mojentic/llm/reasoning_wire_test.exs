@@ -10,7 +10,7 @@ defmodule Mojentic.LLM.ReasoningWireTest do
     ReasoningProfile
   }
 
-  alias Mojentic.LLM.Gateways.{Ollama, OMLX, OpenAI}
+  alias Mojentic.LLM.Gateways.{Ollama, OMLX, OpenAIChatCompletions}
   alias Mojentic.TestSupport.{CountingTool, ScriptedTransport}
 
   @external_resource "test/contracts/native_reasoning_v1.json"
@@ -201,7 +201,7 @@ defmodule Mojentic.LLM.ReasoningWireTest do
   for operation <- [:complete, :object, :stream, :events] do
     @operation operation
     test "OpenAI #{@operation} explicitly rejects new controls and native history before HTTP" do
-      server = server(OpenAI, [])
+      server = server(OpenAIChatCompletions, [])
 
       for opts <- [
             [preserve_reasoning: true],
@@ -212,12 +212,12 @@ defmodule Mojentic.LLM.ReasoningWireTest do
           ] do
         error = {:error, :unsupported_openai_reasoning_controls}
 
-        assert invoke(OpenAI, @operation, [], CompletionConfig.new(opts)) ==
+        assert invoke(OpenAIChatCompletions, @operation, [], CompletionConfig.new(opts)) ==
                  stream_error(error, @operation)
       end
 
       assert invoke(
-               OpenAI,
+               OpenAIChatCompletions,
                @operation,
                [%Message{role: :assistant, reasoning_content: "native"}],
                %CompletionConfig{}
@@ -397,10 +397,10 @@ defmodule Mojentic.LLM.ReasoningWireTest do
   for effort <- [nil, :low, :medium, :high] do
     @effort effort
     test "OpenAI preserves legacy #{inspect(effort)} effort and history through Req" do
-      server = server(OpenAI, [successful_response(OMLX, :complete)])
+      server = server(OpenAIChatCompletions, [successful_response(OMLX, :complete)])
       messages = [Message.assistant("prior"), Message.user("next")]
       config = %CompletionConfig{reasoning_effort: @effort}
-      assert {:ok, _} = OpenAI.complete("o3", messages, nil, config)
+      assert {:ok, _} = OpenAIChatCompletions.complete("o3", messages, nil, config)
       assert [request] = requests(server)
 
       assert request["messages"] == [
@@ -566,7 +566,7 @@ defmodule Mojentic.LLM.ReasoningWireTest do
       Ollama ->
         System.put_env("OLLAMA_HOST", host)
 
-      OpenAI ->
+      OpenAIChatCompletions ->
         System.put_env("OPENAI_API_ENDPOINT", host <> "/v1")
         System.put_env("OPENAI_API_KEY", "fixture-key")
     end

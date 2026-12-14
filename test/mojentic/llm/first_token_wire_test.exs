@@ -5,7 +5,7 @@ defmodule Mojentic.LLM.FirstTokenWireTest do
 
   alias Mojentic.LLM.{Broker, ChatSession, CompletionConfig, CompletionError, Message}
   alias Mojentic.TestSupport.FirstTokenContract, as: Contract
-  alias Mojentic.LLM.Gateways.{OpenAI, Ollama, OMLX}
+  alias Mojentic.LLM.Gateways.{OpenAIChatCompletions, Ollama, OMLX}
   alias Mojentic.TestSupport.ScriptedTransport
 
   @moduletag capture_log: true
@@ -848,7 +848,7 @@ defmodule Mojentic.LLM.FirstTokenWireTest do
     server
   end
 
-  defp gateway(:openai), do: OpenAI
+  defp gateway(:openai), do: OpenAIChatCompletions
   defp gateway(:ollama), do: Ollama
   defp gateway(:omlx), do: OMLX
 

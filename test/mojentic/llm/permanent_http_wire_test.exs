@@ -1,7 +1,7 @@
 defmodule Mojentic.LLM.PermanentHTTPWireTest do
   use ExUnit.Case, async: false
   alias Mojentic.LLM.{Broker, ChatSession, CompletionConfig, CompletionError, Message}
-  alias Mojentic.LLM.Gateways.{OpenAI, Ollama, OMLX}
+  alias Mojentic.LLM.Gateways.{OpenAIChatCompletions, Ollama, OMLX}
   alias Mojentic.TestSupport.ScriptedTransport
 
   @env_keys [
@@ -44,7 +44,7 @@ defmodule Mojentic.LLM.PermanentHTTPWireTest do
 
     server = start_supervised!({ScriptedTransport, {owner, [broken]}})
     assert_receive {:transport_id, port}
-    configure(OpenAI, port)
+    configure(OpenAIChatCompletions, port)
 
     config =
       CompletionConfig.new(
@@ -63,7 +63,12 @@ defmodule Mojentic.LLM.PermanentHTTPWireTest do
       )
 
     assert {:error, error} =
-             OpenAI.complete("gpt-4o", [Message.user("payload-secret")], [], config)
+             OpenAIChatCompletions.complete(
+               "gpt-4o",
+               [Message.user("payload-secret")],
+               [],
+               config
+             )
 
     assert error.http_status == 403
     refute error.retry_eligible
@@ -91,7 +96,7 @@ defmodule Mojentic.LLM.PermanentHTTPWireTest do
     refute_received {:permanent_event, _}
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       operation <- [
         :complete,
         :complete_object,
@@ -360,7 +365,7 @@ defmodule Mojentic.LLM.PermanentHTTPWireTest do
       )
 
     assert_receive {:transport_id, port}
-    configure(OpenAI, port)
+    configure(OpenAIChatCompletions, port)
 
     config =
       CompletionConfig.new(
@@ -376,7 +381,7 @@ defmodule Mojentic.LLM.PermanentHTTPWireTest do
         ]
       )
 
-    assert {:ok, _} = invoke(OpenAI, :complete, config)
+    assert {:ok, _} = invoke(OpenAIChatCompletions, :complete, config)
     assert_receive {:control_admission, context}
     assert context.failure.http_status == 503
     assert context.failure.retry_eligible
@@ -419,7 +424,7 @@ defmodule Mojentic.LLM.PermanentHTTPWireTest do
     host = "http://127.0.0.1:#{port}"
 
     case gateway do
-      OpenAI -> System.put_env("OPENAI_API_ENDPOINT", host <> "/v1")
+      OpenAIChatCompletions -> System.put_env("OPENAI_API_ENDPOINT", host <> "/v1")
       Ollama -> System.put_env("OLLAMA_HOST", host)
       OMLX -> System.put_env("OMLX_HOST", host)
     end

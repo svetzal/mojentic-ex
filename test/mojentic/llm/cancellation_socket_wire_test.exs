@@ -2,7 +2,7 @@ defmodule Mojentic.LLM.CancellationSocketWireTest do
   use ExUnit.Case, async: false
 
   alias Mojentic.LLM.{Broker, ChatSession, CompletionConfig, CompletionError, Message}
-  alias Mojentic.LLM.Gateways.{OpenAI, Ollama, OMLX}
+  alias Mojentic.LLM.Gateways.{OpenAIChatCompletions, Ollama, OMLX}
   alias Mojentic.TestSupport.ScriptedTransport
 
   @env_keys ~w(OPENAI_API_ENDPOINT OPENAI_API_KEY OLLAMA_HOST OMLX_HOST OMLX_API_KEY OPENAI_TIMEOUT OLLAMA_TIMEOUT OMLX_TIMEOUT)
@@ -47,7 +47,7 @@ defmodule Mojentic.LLM.CancellationSocketWireTest do
 
     server = start_supervised!({ScriptedTransport, {owner, [{:stream_hold, response}]}})
     assert_receive {:transport_id, port}
-    configure(OpenAI, port)
+    configure(OpenAIChatCompletions, port)
     cancel = make_ref()
 
     config =
@@ -65,7 +65,9 @@ defmodule Mojentic.LLM.CancellationSocketWireTest do
     supervisor = start_supervised!(Task.Supervisor)
 
     task =
-      Task.Supervisor.async_nolink(supervisor, fn -> invoke(OpenAI, :events, config, owner) end)
+      Task.Supervisor.async_nolink(supervisor, fn ->
+        invoke(OpenAIChatCompletions, :events, config, owner)
+      end)
 
     assert_receive {:transport_request, wire}, 2000
     assert_receive {:socket_lifecycle, %{type: :attempt_started, metadata: ids}}, 2000
@@ -97,13 +99,22 @@ defmodule Mojentic.LLM.CancellationSocketWireTest do
     assert evidence.status == 200
     assert GenServer.call(server, {:response_state, wire}) == :closed
     assert GenServer.call(server, :requests) == [wire]
-    assert_cancellation_error(error, ids, OpenAI, :events, :incomplete_response, true)
+
+    assert_cancellation_error(
+      error,
+      ids,
+      OpenAIChatCompletions,
+      :events,
+      :incomplete_response,
+      true
+    )
+
     refute_received {:public_content, _}
     refute inspect(error) =~ "payload-secret"
     refute Jason.encode!(error) =~ "credential-secret"
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       operation <- [:complete, :complete_object, :events, :legacy],
       stage <- [:headers, :partial_body, :terminal_body] do
     @gateway gateway
@@ -115,7 +126,7 @@ defmodule Mojentic.LLM.CancellationSocketWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX], operation <- [:events, :legacy] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX], operation <- [:events, :legacy] do
     @gateway gateway
     @operation operation
     @tag :cancellation_evidence
@@ -129,7 +140,7 @@ defmodule Mojentic.LLM.CancellationSocketWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       operation <- [
         :complete,
         :complete_object,
@@ -387,7 +398,7 @@ defmodule Mojentic.LLM.CancellationSocketWireTest do
   defp invoke_handoff(gateway, operation, config, owner),
     do: invoke(gateway, operation, config, owner)
 
-  for gateway <- [OpenAI, Ollama, OMLX], caller <- [:broker, :session] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX], caller <- [:broker, :session] do
     @gateway gateway
     @caller caller
     @tag :cancellation_evidence
@@ -396,7 +407,7 @@ defmodule Mojentic.LLM.CancellationSocketWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       operation <- [:complete, :complete_object, :events, :legacy],
       status <- [200, 503] do
     @gateway gateway
@@ -459,7 +470,7 @@ defmodule Mojentic.LLM.CancellationSocketWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX], caller <- [:broker, :session] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX], caller <- [:broker, :session] do
     @gateway gateway
     @caller caller
     @tag :cancellation_evidence
@@ -931,7 +942,7 @@ defmodule Mojentic.LLM.CancellationSocketWireTest do
       else: "data: " <> Jason.encode!(%{choices: [%{delta: message}]}) <> "\n\n"
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       operation <- [:complete, :complete_object, :events, :legacy],
       tracing <- [false, true],
       stage <- [:before_headers, :incomplete_response] do
@@ -1145,7 +1156,7 @@ defmodule Mojentic.LLM.CancellationSocketWireTest do
   defp operation(:events), do: :complete_stream_events
   defp operation(:legacy), do: :complete_stream
   defp operation(mode), do: mode
-  defp provider(OpenAI), do: :openai
+  defp provider(OpenAIChatCompletions), do: :openai
   defp provider(Ollama), do: :ollama
   defp provider(OMLX), do: :omlx
 
@@ -1153,7 +1164,7 @@ defmodule Mojentic.LLM.CancellationSocketWireTest do
     host = "http://127.0.0.1:#{port}"
 
     case gateway do
-      OpenAI -> System.put_env("OPENAI_API_ENDPOINT", host <> "/v1")
+      OpenAIChatCompletions -> System.put_env("OPENAI_API_ENDPOINT", host <> "/v1")
       Ollama -> System.put_env("OLLAMA_HOST", host)
       OMLX -> System.put_env("OMLX_HOST", host)
     end

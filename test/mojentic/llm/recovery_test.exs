@@ -3,7 +3,7 @@ defmodule Mojentic.LLM.RecoveryTest do
   import Mox
   import ExUnit.CaptureLog
   alias Mojentic.LLM.{Broker, ChatSession, CompletionConfig, CompletionError, Message}
-  alias Mojentic.LLM.Gateways.{OpenAI, Ollama, OMLX}
+  alias Mojentic.LLM.Gateways.{OpenAIChatCompletions, Ollama, OMLX}
 
   alias Mojentic.TestSupport.{CountingTool, DecodingEvidence}
 
@@ -30,7 +30,10 @@ defmodule Mojentic.LLM.RecoveryTest do
     end)
 
     config = CompletionConfig.new(recovery: [])
-    {:error, error} = OpenAI.complete("gpt-4o", [Message.user("payload-secret")], [], config)
+
+    {:error, error} =
+      OpenAIChatCompletions.complete("gpt-4o", [Message.user("payload-secret")], [], config)
+
     assert error.http_status == 503
     assert error.provider_request_id == "req-actual-17"
     assert error.provider_code == "overloaded"
@@ -45,7 +48,8 @@ defmodule Mojentic.LLM.RecoveryTest do
   @schema %{"type" => "object", "properties" => %{"answer" => %{"type" => "integer"}}}
   @messages [Message.user("payload-secret")]
 
-  for gateway <- [OpenAI, Ollama, OMLX], operation <- [:complete, :complete_object] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
+      operation <- [:complete, :complete_object] do
     @gateway gateway
     @operation operation
 
@@ -168,7 +172,10 @@ defmodule Mojentic.LLM.RecoveryTest do
             assert legacy.content == "response-secret"
             assert legacy.object == nil
             assert legacy.tool_calls == []
-            assert legacy.thinking == if(@gateway == OpenAI, do: nil, else: "reasoning-secret")
+
+            assert legacy.thinking ==
+                     if(@gateway == OpenAIChatCompletions, do: nil, else: "reasoning-secret")
+
             empty = DecodingEvidence.empty()
             assert_receive {:decoding_event, started}
             assert started.type == :attempt_started
@@ -189,7 +196,7 @@ defmodule Mojentic.LLM.RecoveryTest do
                      }
                    }
 
-            delivered = %{observed | reasoning: @gateway != OpenAI}
+            delivered = %{observed | reasoning: @gateway != OpenAIChatCompletions}
             assert_receive {:decoding_event, completed}
 
             assert completed == %{
@@ -387,7 +394,7 @@ defmodule Mojentic.LLM.RecoveryTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX] do
     @gateway gateway
     test "#{gateway} broker response generate object and session failures never execute tools or alter caller history" do
       tools = [%CountingTool{owner: self()}]
@@ -560,7 +567,7 @@ defmodule Mojentic.LLM.RecoveryTest do
     log =
       capture_log(fn ->
         assert {:error, %CompletionError{}} =
-                 OpenAI.complete(
+                 OpenAIChatCompletions.complete(
                    "credential-secret",
                    @messages,
                    [],
@@ -572,7 +579,7 @@ defmodule Mojentic.LLM.RecoveryTest do
     assert_private(log)
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX] do
     @gateway gateway
     test "#{gateway} structured failure records observed completed tools without delivering them" do
       message = %{
@@ -609,7 +616,7 @@ defmodule Mojentic.LLM.RecoveryTest do
   end
 
   test "tool depth remains bounded when recovery errors are enabled" do
-    broker = Broker.new("gpt-4o", OpenAI)
+    broker = Broker.new("gpt-4o", OpenAIChatCompletions)
 
     tool_message = %{
       content: nil,
@@ -686,10 +693,10 @@ defmodule Mojentic.LLM.RecoveryTest do
     assert invoke(gateway, operation, CompletionConfig.new()) === {:error, cause}
   end
 
-  defp provider(OpenAI), do: :openai
+  defp provider(OpenAIChatCompletions), do: :openai
   defp provider(Ollama), do: :ollama
   defp provider(OMLX), do: :omlx
-  defp endpoint(OpenAI), do: "https://api.openai.com/v1/chat/completions"
+  defp endpoint(OpenAIChatCompletions), do: "https://api.openai.com/v1/chat/completions"
   defp endpoint(Ollama), do: "http://localhost:11434/api/chat"
   defp endpoint(OMLX), do: "http://localhost:8000/v1/chat/completions"
 
@@ -724,7 +731,7 @@ defmodule Mojentic.LLM.RecoveryTest do
           "json_schema" => %{"name" => "response", "schema" => @schema}
         })
 
-      {OpenAI, :complete_object} ->
+      {OpenAIChatCompletions, :complete_object} ->
         Map.put(base, "response_format", %{
           "type" => "json_schema",
           "json_schema" => %{"name" => "response", "schema" => @schema}

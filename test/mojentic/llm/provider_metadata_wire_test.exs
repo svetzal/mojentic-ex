@@ -4,7 +4,7 @@ defmodule Mojentic.LLM.ProviderMetadataWireTest do
   import ExUnit.CaptureLog
 
   alias Mojentic.LLM.{Broker, ChatSession, CompletionConfig, CompletionError, Message}
-  alias Mojentic.LLM.Gateways.{Ollama, OMLX, OpenAI}
+  alias Mojentic.LLM.Gateways.{Ollama, OMLX, OpenAIChatCompletions}
   alias Mojentic.TestSupport.ScriptedTransport
   alias Mojentic.Tracer.TracerSystem
 
@@ -29,10 +29,10 @@ defmodule Mojentic.LLM.ProviderMetadataWireTest do
 
   @tag :short_alphabetic_proof
   test "public OpenAI ordinary errors omit decorated short alphabetic prompt echoes" do
-    check_boundary(OpenAI, :ordinary, :embedded_short_alphabetic)
+    check_boundary(OpenAIChatCompletions, :ordinary, :embedded_short_alphabetic)
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       operation <- [
         :ordinary,
         :structured,
@@ -70,7 +70,7 @@ defmodule Mojentic.LLM.ProviderMetadataWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       operation <- [:ordinary, :structured, :legacy, :events],
       fixture <- [:uuid, :embedded_short_alphabetic] do
     @gateway gateway
@@ -153,7 +153,7 @@ defmodule Mojentic.LLM.ProviderMetadataWireTest do
     assert CompletionError.received_evidence(error).body == body
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       operation <- [:legacy, :events],
       fixture <- [:uuid, :embedded_short_alphabetic] do
     @gateway gateway
@@ -478,7 +478,7 @@ defmodule Mojentic.LLM.ProviderMetadataWireTest do
     host = "http://127.0.0.1:#{port}"
 
     case gateway do
-      OpenAI -> System.put_env("OPENAI_API_ENDPOINT", host <> "/v1")
+      OpenAIChatCompletions -> System.put_env("OPENAI_API_ENDPOINT", host <> "/v1")
       Ollama -> System.put_env("OLLAMA_HOST", host)
       OMLX -> System.put_env("OMLX_HOST", host)
     end

@@ -61,10 +61,10 @@ ExUnit cases and in-process Req adapter mechanism. Its companion
 `readiness_v1.manifest.sha256` identifies all selected cases, fixtures, support,
 production modules, package inputs and verification scripts. Both commands check
 that same manifest before running those same test files. Current manifest SHA-256:
-`a0f8692f412c754a9094cf9f18083d3f01e4869647581681df899b660ab4baec`.
+`bb7a28229e1ad3b59080ba0d479531cb23d06775a6b4128ec32f4552f0a2bbbf`.
 
 The current first-token manifest SHA-256 is
-`9a06d821759dfa0533ad1e11d0f674129809ae41c6d1bbd791437c78f3d57a0e`.
+`2840685bdb15a0f1cf78eb1c09beed8f1277abeadfc83150a990b8d7ddf9a8fd`.
 
 Both source and payload verification use the following commands:
 

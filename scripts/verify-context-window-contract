@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 echo 'context-window-v1'
 git rev-parse HEAD
 sha256sum lib/mojentic/llm/{gateway,model_context_window,completion_config}.ex \
-  lib/mojentic/llm/gateways/{openai,openai_model_registry,ollama,omlx}.ex \
+  lib/mojentic/llm/gateways/{openai,openai_chat_completions,openai_service,openai_model_registry,ollama,omlx}.ex \
   lib/mojentic/http/req_client.ex mix.lock
 sha256sum test/contracts/context_window_v1.json test/contracts/request_fidelity_v1.json \
   test/mojentic/llm/{context_window_wire,model_context_window}_test.exs \

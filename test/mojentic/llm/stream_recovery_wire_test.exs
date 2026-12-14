@@ -2,7 +2,7 @@ defmodule Mojentic.LLM.StreamRecoveryWireTest do
   use ExUnit.Case, async: false
 
   alias Mojentic.LLM.{Broker, ChatSession, CompletionConfig, CompletionError, Message}
-  alias Mojentic.LLM.Gateways.{OpenAI, Ollama, OMLX}
+  alias Mojentic.LLM.Gateways.{OpenAIChatCompletions, Ollama, OMLX}
   alias Mojentic.TestSupport.ScriptedTransport
 
   setup do
@@ -433,7 +433,7 @@ defmodule Mojentic.LLM.StreamRecoveryWireTest do
     end
   end
 
-  for gateway <- [OpenAI, OMLX], mode <- [:events, :legacy] do
+  for gateway <- [OpenAIChatCompletions, OMLX], mode <- [:events, :legacy] do
     @gateway gateway
     @mode mode
     @tag :telemetry_contract
@@ -549,7 +549,7 @@ defmodule Mojentic.LLM.StreamRecoveryWireTest do
       )
 
     assert [{:error, %CompletionError{} = error}] =
-             OpenAI.complete_stream_events(
+             OpenAIChatCompletions.complete_stream_events(
                "gpt-4o",
                [Message.user("input-sentinel-secret")],
                config
@@ -573,7 +573,7 @@ defmodule Mojentic.LLM.StreamRecoveryWireTest do
     refute_received {:trace, %{type: :response_end}}
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       mode <- [:events, :legacy],
       outcome <- [:retry_success, :exhaustion, :partial, :malformed, :terminal_capture_failure] do
     @gateway gateway
@@ -691,7 +691,7 @@ defmodule Mojentic.LLM.StreamRecoveryWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       mode <- [:events, :legacy],
       stage <- [:before_dispatch, :during_capture] do
     @gateway gateway
@@ -745,7 +745,7 @@ defmodule Mojentic.LLM.StreamRecoveryWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX], entrypoint <- [:broker, :session] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX], entrypoint <- [:broker, :session] do
     @gateway gateway
     @entrypoint entrypoint
     test "#{gateway} #{@entrypoint} forwards exact trace and prevents tools on capture failure" do
@@ -818,7 +818,11 @@ defmodule Mojentic.LLM.StreamRecoveryWireTest do
     config = CompletionConfig.new(recovery: [max_attempts: 3, base_delay: 0])
 
     assert [{:content, "sentinel-output"}, {:error, %CompletionError{} = error}] =
-             OpenAI.complete_stream_events("gpt-4o", [Message.user("sentinel-input")], config)
+             OpenAIChatCompletions.complete_stream_events(
+               "gpt-4o",
+               [Message.user("sentinel-input")],
+               config
+             )
              |> Enum.to_list()
              |> semantic_events()
 
@@ -837,22 +841,22 @@ defmodule Mojentic.LLM.StreamRecoveryWireTest do
   @tag :boundary_correction
   @tag :boundary_proof
   test "OpenAI broker failing tool protects default observability without replay" do
-    assert_private_tool_failure(OpenAI)
+    assert_private_tool_failure(OpenAIChatCompletions)
   end
 
   @tag :boundary_correction
   @tag :boundary_proof
   test "OpenAI legacy parser exception retains same-chunk semantic observations and bytes" do
-    content = partial(OpenAI, :content)
-    reasoning = partial(OpenAI, :reasoning)
-    tools = partial(OpenAI, :tools)
+    content = partial(OpenAIChatCompletions, :content)
+    reasoning = partial(OpenAIChatCompletions, :reasoning)
+    tools = partial(OpenAIChatCompletions, :tools)
     malformed = sse(%{choices: [%{delta: %{tool_calls: [%{function: %{arguments: 7}}]}}]})
     chunk = content <> reasoning <> tools <> malformed
-    server = server(OpenAI, [http(200, chunk)])
+    server = server(OpenAIChatCompletions, [http(200, chunk)])
     owner = self()
 
     assert [{:error, error}] =
-             invoke(OpenAI, :legacy, config(observer: &send(owner, {:event, &1})))
+             invoke(OpenAIChatCompletions, :legacy, config(observer: &send(owner, {:event, &1})))
              |> Enum.to_list()
              |> semantic_events()
 
@@ -885,7 +889,7 @@ defmodule Mojentic.LLM.StreamRecoveryWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX], entrypoint <- [:adapter, :broker] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX], entrypoint <- [:adapter, :broker] do
     @gateway gateway
     @entrypoint entrypoint
     @tag :completed_observation_proof
@@ -946,7 +950,7 @@ defmodule Mojentic.LLM.StreamRecoveryWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX], mode <- [:legacy, :events] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX], mode <- [:legacy, :events] do
     @gateway gateway
     @mode mode
     @tag :boundary_correction
@@ -1019,7 +1023,7 @@ defmodule Mojentic.LLM.StreamRecoveryWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX] do
     @gateway gateway
     @tag :boundary_correction
     test "#{gateway} legacy parsing exception preserves completed but undelivered tools" do
@@ -1058,7 +1062,7 @@ defmodule Mojentic.LLM.StreamRecoveryWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX], mode <- [:legacy, :events] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX], mode <- [:legacy, :events] do
     @gateway gateway
     @mode mode
     test "#{gateway} #{mode} recovers 503 with immutable full payload and exact lifecycle" do
@@ -1331,7 +1335,7 @@ defmodule Mojentic.LLM.StreamRecoveryWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       caller <- [:broker, :session],
       status <- [400, 401, 403],
       truncated? <- [false, true],
@@ -1517,7 +1521,7 @@ defmodule Mojentic.LLM.StreamRecoveryWireTest do
     assert failed.metadata == Mojentic.TestSupport.StreamEvidence.recovery_snapshot(error)
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX] do
     @gateway gateway
     for caller <- [:broker, :session], tracing <- [false, true] do
       @caller caller
@@ -1720,7 +1724,7 @@ defmodule Mojentic.LLM.StreamRecoveryWireTest do
     )
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX], mode <- [:legacy, :events] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX], mode <- [:legacy, :events] do
     @gateway gateway
     @mode mode
     test "#{gateway} #{mode} Retry-After ceiling refuses resend and preserves original HTTP failure" do
@@ -1833,7 +1837,7 @@ defmodule Mojentic.LLM.StreamRecoveryWireTest do
     end
   end
 
-  for gateway <- [OpenAI, OMLX] do
+  for gateway <- [OpenAIChatCompletions, OMLX] do
     @gateway gateway
     test "#{gateway} completed tool deltas followed by wire failure expose progress without execution" do
       response = tool_response(@gateway)
@@ -1883,7 +1887,7 @@ defmodule Mojentic.LLM.StreamRecoveryWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX], mode <- [:legacy, :events] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX], mode <- [:legacy, :events] do
     @gateway gateway
     @mode mode
     test "#{gateway} #{mode} consuming process death closes its correlated response" do
@@ -2176,7 +2180,7 @@ defmodule Mojentic.LLM.StreamRecoveryWireTest do
     host = "http://127.0.0.1:#{port}"
 
     case gateway do
-      OpenAI -> System.put_env("OPENAI_API_ENDPOINT", host <> "/v1")
+      OpenAIChatCompletions -> System.put_env("OPENAI_API_ENDPOINT", host <> "/v1")
       Ollama -> System.put_env("OLLAMA_HOST", host)
       OMLX -> System.put_env("OMLX_HOST", host)
     end

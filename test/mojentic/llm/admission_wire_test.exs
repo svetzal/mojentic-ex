@@ -3,7 +3,7 @@ defmodule Mojentic.LLM.AdmissionWireTest do
   import ExUnit.CaptureLog
 
   alias Mojentic.LLM.{Broker, ChatSession, CompletionConfig, CompletionError, Message}
-  alias Mojentic.LLM.Gateways.{OpenAI, Ollama, OMLX}
+  alias Mojentic.LLM.Gateways.{OpenAIChatCompletions, Ollama, OMLX}
   alias Mojentic.TestSupport.ScriptedTransport
 
   setup do
@@ -23,7 +23,7 @@ defmodule Mojentic.LLM.AdmissionWireTest do
     :ok
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       entrypoint <- [
         :complete,
         :object,
@@ -57,7 +57,7 @@ defmodule Mojentic.LLM.AdmissionWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       entrypoint <- [
         :complete,
         :object,
@@ -129,7 +129,9 @@ defmodule Mojentic.LLM.AdmissionWireTest do
         {server, error}
       end
 
-    retried = scenario == :nonacceptance or (scenario == :eligible and gateway == OpenAI)
+    retried =
+      scenario == :nonacceptance or (scenario == :eligible and gateway == OpenAIChatCompletions)
+
     wire_count = if retried, do: 2, else: 1
     assert_wire(server, gateway, entrypoint, wire_count)
     assert session.messages == original_history
@@ -142,7 +144,7 @@ defmodule Mojentic.LLM.AdmissionWireTest do
     assert_no_hook_history(error, retried)
     assert_no_hook_requests(server, error)
 
-    required = gateway != OpenAI and scenario == :eligible
+    required = gateway != OpenAIChatCompletions and scenario == :eligible
     assert error.resend_permission == if(required, do: :admission_required, else: :not_granted)
     assert_no_hook_events(error, retried, required, scenario)
   end
@@ -220,7 +222,7 @@ defmodule Mojentic.LLM.AdmissionWireTest do
     host = "http://127.0.0.1:#{port}"
 
     case gateway do
-      OpenAI -> System.put_env("OPENAI_API_ENDPOINT", host <> "/v1")
+      OpenAIChatCompletions -> System.put_env("OPENAI_API_ENDPOINT", host <> "/v1")
       Ollama -> System.put_env("OLLAMA_HOST", host)
       OMLX -> System.put_env("OMLX_HOST", host)
     end
@@ -283,7 +285,7 @@ defmodule Mojentic.LLM.AdmissionWireTest do
     host = "http://127.0.0.1:#{port}"
 
     case gateway do
-      OpenAI -> System.put_env("OPENAI_API_ENDPOINT", host <> "/v1")
+      OpenAIChatCompletions -> System.put_env("OPENAI_API_ENDPOINT", host <> "/v1")
       Ollama -> System.put_env("OLLAMA_HOST", host)
       OMLX -> System.put_env("OMLX_HOST", host)
     end
@@ -429,7 +431,7 @@ defmodule Mojentic.LLM.AdmissionWireTest do
     refute_received {:transport_request, _}
   end
 
-  defp provider(OpenAI), do: :openai
+  defp provider(OpenAIChatCompletions), do: :openai
   defp provider(Ollama), do: :ollama
   defp provider(OMLX), do: :omlx
 

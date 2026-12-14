@@ -1,7 +1,7 @@
 defmodule Mojentic.LLM.TypedErrorsWireTest do
   use ExUnit.Case, async: false
   alias Mojentic.LLM.{Broker, ChatSession, CompletionConfig, CompletionError, Message}
-  alias Mojentic.LLM.Gateways.{OpenAI, Ollama, OMLX}
+  alias Mojentic.LLM.Gateways.{OpenAIChatCompletions, Ollama, OMLX}
   alias Mojentic.TestSupport.ScriptedTransport
 
   @env_keys [
@@ -39,8 +39,8 @@ defmodule Mojentic.LLM.TypedErrorsWireTest do
 
     server = start_supervised!({ScriptedTransport, {self(), [response(200, body)]}})
     assert_receive {:transport_id, port}
-    configure(OpenAI, port)
-    session = ChatSession.new(Broker.new("gpt-4o", OpenAI))
+    configure(OpenAIChatCompletions, port)
+    session = ChatSession.new(Broker.new("gpt-4o", OpenAIChatCompletions))
 
     assert {:error, %CompletionError{category: :protocol, retry_eligible: false} = error} =
              ChatSession.send(session, "payload-secret", recovery: [max_attempts: 2])
@@ -57,8 +57,8 @@ defmodule Mojentic.LLM.TypedErrorsWireTest do
   test "invalid session stream policy is a typed policy failure" do
     server = start_supervised!({ScriptedTransport, {self(), []}})
     assert_receive {:transport_id, port}
-    configure(OpenAI, port)
-    session = ChatSession.new(Broker.new("gpt-4o", OpenAI))
+    configure(OpenAIChatCompletions, port)
+    session = ChatSession.new(Broker.new("gpt-4o", OpenAIChatCompletions))
 
     assert {:ok, stream, handle} =
              ChatSession.send_stream(session, "payload-secret", recovery: false)
@@ -84,7 +84,7 @@ defmodule Mojentic.LLM.TypedErrorsWireTest do
     :session_stream
   ]
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       entrypoint <- @entrypoints,
       scenario <- [:policy, :capture, :length] do
     @gateway gateway
@@ -95,7 +95,7 @@ defmodule Mojentic.LLM.TypedErrorsWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX], entrypoint <- [:object, :broker_object] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX], entrypoint <- [:object, :broker_object] do
     @gateway gateway
     @entrypoint entrypoint
     test "#{gateway} #{entrypoint} truncated JSON retains length rather than a parser error" do
@@ -118,7 +118,7 @@ defmodule Mojentic.LLM.TypedErrorsWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX] do
     @gateway gateway
     test "#{gateway} legacy ordinary length response remains successful without recovery" do
       body = completion_body(@gateway, :complete, :length)
@@ -462,7 +462,7 @@ defmodule Mojentic.LLM.TypedErrorsWireTest do
     host = "http://127.0.0.1:#{port}"
 
     case gateway do
-      OpenAI -> System.put_env("OPENAI_API_ENDPOINT", host <> "/v1")
+      OpenAIChatCompletions -> System.put_env("OPENAI_API_ENDPOINT", host <> "/v1")
       Ollama -> System.put_env("OLLAMA_HOST", host)
       OMLX -> System.put_env("OMLX_HOST", host)
     end

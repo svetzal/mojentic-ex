@@ -2,7 +2,7 @@ defmodule Mojentic.TestSupport.DecodingEvidence do
   @moduledoc false
   import ExUnit.Assertions
   alias Mojentic.LLM.CompletionError
-  alias Mojentic.LLM.Gateways.{OpenAI, Ollama, OMLX}
+  alias Mojentic.LLM.Gateways.{OpenAIChatCompletions, Ollama, OMLX}
 
   def empty do
     %{content: false, reasoning: false, tool_fragments: 0, completed_tool_calls: 0}
@@ -36,7 +36,8 @@ defmodule Mojentic.TestSupport.DecodingEvidence do
     {body, :invalid_response, empty()}
   end
 
-  def fixture(gateway, :complete, :parser_exception) when gateway in [OpenAI, Ollama] do
+  def fixture(gateway, :complete, :parser_exception)
+      when gateway in [OpenAIChatCompletions, Ollama] do
     {envelope(gateway, "response-secret"), %BadMapError{term: "response-secret"}, empty()}
   end
 
@@ -144,7 +145,7 @@ defmodule Mojentic.TestSupport.DecodingEvidence do
         do: refute(rendered =~ secret)
   end
 
-  defp provider(OpenAI), do: :openai
+  defp provider(OpenAIChatCompletions), do: :openai
   defp provider(Ollama), do: :ollama
   defp provider(OMLX), do: :omlx
 end

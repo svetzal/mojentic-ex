@@ -2,7 +2,7 @@ defmodule Mojentic.LLM.ImmutableRequestWireTest do
   use ExUnit.Case, async: false
 
   alias Mojentic.LLM.{Broker, ChatSession, CompletionConfig, Message, ToolCall}
-  alias Mojentic.LLM.Gateways.{Ollama, OMLX, OpenAI}
+  alias Mojentic.LLM.Gateways.{Ollama, OMLX, OpenAIChatCompletions}
   alias Mojentic.TestSupport.{CountingTool, ScriptedTransport, StubTokenizer}
 
   @external_resource "test/contracts/request_fidelity_v1.json"
@@ -31,7 +31,7 @@ defmodule Mojentic.LLM.ImmutableRequestWireTest do
     %{path: path}
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       boundary <- [:broker, :session],
       row <- @contract["cases"] do
     @gateway gateway
@@ -118,7 +118,7 @@ defmodule Mojentic.LLM.ImmutableRequestWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       boundary <- [:gateway, :broker],
       operation <- [:complete, :object, :legacy, :events],
       row <- @contract["cases"] do
@@ -168,7 +168,7 @@ defmodule Mojentic.LLM.ImmutableRequestWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       operation <- [:complete, :legacy],
       row <- @contract["cases"] do
     @gateway gateway
@@ -214,7 +214,7 @@ defmodule Mojentic.LLM.ImmutableRequestWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX] do
     @gateway gateway
     test "fidelity-v1 #{@gateway} Broker tracing retains unset and zero caller temperature" do
       server = server(@gateway, [success(@gateway, :complete), success(@gateway, :complete)])
@@ -247,14 +247,22 @@ defmodule Mojentic.LLM.ImmutableRequestWireTest do
   for operation <- [:complete, :object, :legacy, :events] do
     @operation operation
     test "fidelity-v1 OpenAI #{@operation} unset reasoning limit and temperature stay absent" do
-      server = server(OpenAI, [success(OpenAI, @operation)])
-      invoke(OpenAI, @operation, [Message.user("question")], %CompletionConfig{}, "o3")
+      server = server(OpenAIChatCompletions, [success(OpenAIChatCompletions, @operation)])
+
+      invoke(
+        OpenAIChatCompletions,
+        @operation,
+        [Message.user("question")],
+        %CompletionConfig{},
+        "o3"
+      )
+
       [body] = GenServer.call(server, :requests) |> Enum.map(&(encoded(&1) |> Jason.decode!()))
-      assert body == Map.put(fidelity_body(OpenAI, @operation, %{}), "model", "o3")
+      assert body == Map.put(fidelity_body(OpenAIChatCompletions, @operation, %{}), "model", "o3")
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX] do
     @gateway gateway
     @tag :fidelity_proof
     test "#{gateway} unset parameters survive a tool continuation and admitted retry through production Req" do
@@ -293,7 +301,7 @@ defmodule Mojentic.LLM.ImmutableRequestWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX] do
     @gateway gateway
     @tag :immutable_proof
     test "#{gateway} broker admitted follow-up freezes complete history and mutable image without tool replay",
@@ -375,7 +383,7 @@ defmodule Mojentic.LLM.ImmutableRequestWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       operation <- [:complete, :object, :legacy, :events],
       boundary <- [:gateway, :broker] do
     @gateway gateway
@@ -425,20 +433,26 @@ defmodule Mojentic.LLM.ImmutableRequestWireTest do
          %{path: path} do
       owner = self()
       baseline_config = %{config(path, owner, :disabled) | reasoning_effort: @effort}
-      baseline = server(OpenAI, List.duplicate(success(OpenAI, @operation), 2))
-      invoke(OpenAI, @operation, history(path), baseline_config, "o3")
+
+      baseline =
+        server(
+          OpenAIChatCompletions,
+          List.duplicate(success(OpenAIChatCompletions, @operation), 2)
+        )
+
+      invoke(OpenAIChatCompletions, @operation, history(path), baseline_config, "o3")
       [disabled] = GenServer.call(baseline, :requests) |> Enum.map(&encoded/1)
       stop_supervised!(ScriptedTransport)
       drain(:transport_request)
 
       retry =
-        server(OpenAI, [
+        server(OpenAIChatCompletions, [
           http(@contract["retryable_error"]["status"], @contract["retryable_error"]["body"]),
-          success(OpenAI, @operation)
+          success(OpenAIChatCompletions, @operation)
         ])
 
       invoke(
-        OpenAI,
+        OpenAIChatCompletions,
         @operation,
         history(path),
         %{config(path, owner) | reasoning_effort: @effort},
@@ -448,7 +462,7 @@ defmodule Mojentic.LLM.ImmutableRequestWireTest do
       [first, second] = GenServer.call(retry, :requests) |> Enum.map(&encoded/1)
 
       expected =
-        expected(OpenAI, @operation, "o3")
+        expected(OpenAIChatCompletions, @operation, "o3")
         |> Map.put("temperature", 1.0)
         |> Map.delete("max_tokens")
         |> Map.put("max_completion_tokens", 73)
@@ -460,7 +474,7 @@ defmodule Mojentic.LLM.ImmutableRequestWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX], operation <- [:complete, :legacy] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX], operation <- [:complete, :legacy] do
     @gateway gateway
     @operation operation
     test "#{gateway} session #{operation} retries complete prior conversation with default controls",
@@ -531,7 +545,7 @@ defmodule Mojentic.LLM.ImmutableRequestWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       defect <-
         [:response_end, :attempt_failed, :attempt_succeeded] ++
           for(
@@ -813,7 +827,7 @@ defmodule Mojentic.LLM.ImmutableRequestWireTest do
             }
           })
 
-        OpenAI ->
+        OpenAIChatCompletions ->
           Map.merge(body, %{
             "temperature" => 0.6,
             "max_tokens" => 73,
@@ -859,7 +873,7 @@ defmodule Mojentic.LLM.ImmutableRequestWireTest do
     endpoint = "http://127.0.0.1:#{port}"
 
     case gateway do
-      OpenAI ->
+      OpenAIChatCompletions ->
         System.put_env("OPENAI_API_ENDPOINT", endpoint <> "/v1")
         System.put_env("OPENAI_API_KEY", "fixture")
 
@@ -902,7 +916,7 @@ defmodule Mojentic.LLM.ImmutableRequestWireTest do
           body,
           Map.take(
             fields,
-            if(gateway == OpenAI,
+            if(gateway == OpenAIChatCompletions,
               do: ["temperature", "max_tokens", "top_p"],
               else: ["temperature", "max_tokens", "top_p", "top_k"]
             )
@@ -1008,7 +1022,7 @@ defmodule Mojentic.LLM.ImmutableRequestWireTest do
 
           Map.put(body, "options", options)
 
-        OpenAI ->
+        OpenAIChatCompletions ->
           Map.merge(body, Map.take(fields, ["temperature", "max_tokens", "top_p"]))
 
         OMLX ->

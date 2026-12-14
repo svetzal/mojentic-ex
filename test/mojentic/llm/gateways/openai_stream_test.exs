@@ -1,7 +1,7 @@
 defmodule Mojentic.LLM.Gateways.OpenAIStreamTest do
   use ExUnit.Case, async: false
   alias Mojentic.LLM.{Broker, CompletionConfig, Message}
-  alias Mojentic.LLM.Gateways.{OpenAI, OpenAIStream}
+  alias Mojentic.LLM.Gateways.{OpenAIChatCompletions, OpenAIStream}
   alias Mojentic.TestSupport.ChunkedTransport
 
   setup do
@@ -57,7 +57,7 @@ defmodule Mojentic.LLM.Gateways.OpenAIStreamTest do
     assert [{:content, "{}"}, {:completed, _}] =
              Enum.to_list(
                Broker.generate_stream_events(
-                 Broker.new("gpt-4o", OpenAI),
+                 Broker.new("gpt-4o", OpenAIChatCompletions),
                  [Message.user("JSON")],
                  config
                )
@@ -77,7 +77,7 @@ defmodule Mojentic.LLM.Gateways.OpenAIStreamTest do
     assert ["{}", {:completed, _}] =
              Enum.to_list(
                Broker.generate_stream(
-                 Broker.new("gpt-4o", OpenAI),
+                 Broker.new("gpt-4o", OpenAIChatCompletions),
                  [Message.user("JSON")],
                  nil,
                  config
@@ -214,7 +214,9 @@ defmodule Mojentic.LLM.Gateways.OpenAIStreamTest do
 
     assert ["one", "two", {:completed, _}] =
              Enum.to_list(
-               Broker.generate_stream(Broker.new("gpt-4o", OpenAI), [Message.user("hello")])
+               Broker.generate_stream(Broker.new("gpt-4o", OpenAIChatCompletions), [
+                 Message.user("hello")
+               ])
              )
   end
 
@@ -237,7 +239,7 @@ defmodule Mojentic.LLM.Gateways.OpenAIStreamTest do
 
   defp stream do
     Broker.generate_stream_events(
-      Broker.new("gpt-4o", OpenAI),
+      Broker.new("gpt-4o", OpenAIChatCompletions),
       [Message.user("hello")],
       CompletionConfig.new(max_tool_iterations: 0)
     )

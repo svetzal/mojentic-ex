@@ -2,7 +2,7 @@ defmodule Mojentic.LLM.RetryAfterDatesWireTest do
   use ExUnit.Case, async: false
 
   alias Mojentic.LLM.{Broker, ChatSession, CompletionConfig, CompletionError, Message}
-  alias Mojentic.LLM.Gateways.{OpenAI, Ollama, OMLX}
+  alias Mojentic.LLM.Gateways.{OpenAIChatCompletions, Ollama, OMLX}
   alias Mojentic.TestSupport.ScriptedTransport
 
   setup do
@@ -58,7 +58,7 @@ defmodule Mojentic.LLM.RetryAfterDatesWireTest do
       )
 
     assert {:error, error} =
-             OpenAI.complete_object(
+             OpenAIChatCompletions.complete_object(
                "fixture-model",
                [Message.user("input-sentinel")],
                %{"type" => "object"},
@@ -86,7 +86,7 @@ defmodule Mojentic.LLM.RetryAfterDatesWireTest do
   @tag :rfc850_rollover
   test "RFC 850 December 2076 rolls back to 1976 through real Req" do
     assert_date_boundary(
-      OpenAI,
+      OpenAIChatCompletions,
       :object,
       "Friday, 31-Dec-76 00:00:03 GMT",
       :future,
@@ -95,7 +95,7 @@ defmodule Mojentic.LLM.RetryAfterDatesWireTest do
     )
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       entrypoint <- [
         :complete,
         :object,
@@ -141,7 +141,7 @@ defmodule Mojentic.LLM.RetryAfterDatesWireTest do
 
   # Local executable set retry-after-dates-v2. Scripted provider observations
   # exercise Req and the public consumers; paired provider verification is pending.
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       entrypoint <- [
         :complete,
         :object,
@@ -176,7 +176,7 @@ defmodule Mojentic.LLM.RetryAfterDatesWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       entrypoint <- [
         :complete,
         :object,
@@ -394,7 +394,7 @@ defmodule Mojentic.LLM.RetryAfterDatesWireTest do
     host = "http://127.0.0.1:#{port}"
 
     case gateway do
-      OpenAI -> System.put_env("OPENAI_API_ENDPOINT", host <> "/v1")
+      OpenAIChatCompletions -> System.put_env("OPENAI_API_ENDPOINT", host <> "/v1")
       Ollama -> System.put_env("OLLAMA_HOST", host)
       OMLX -> System.put_env("OMLX_HOST", host)
     end

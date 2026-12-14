@@ -4,7 +4,7 @@ defmodule Mojentic.LLM.Gateways.OpenAIToolRoundtripTest do
   import Mox
 
   alias Mojentic.LLM.Broker
-  alias Mojentic.LLM.Gateways.{OMLX, OpenAI}
+  alias Mojentic.LLM.Gateways.{OMLX, OpenAIChatCompletions}
   alias Mojentic.LLM.Message
 
   setup :verify_on_exit!
@@ -62,9 +62,13 @@ defmodule Mojentic.LLM.Gateways.OpenAIToolRoundtripTest do
     end)
 
     {:ok, response} =
-      Broker.generate_response(Broker.new("gpt-4o", OpenAI), [Message.user("weather")], [
-        GetWeatherTool
-      ])
+      Broker.generate_response(
+        Broker.new("gpt-4o", OpenAIChatCompletions),
+        [Message.user("weather")],
+        [
+          GetWeatherTool
+        ]
+      )
 
     assert response.model == expected["model"]
     assert response.usage == expected["usage"]
@@ -73,7 +77,7 @@ defmodule Mojentic.LLM.Gateways.OpenAIToolRoundtripTest do
     refute_received {:weather_tool_called, _}
   end
 
-  for {gateway, model} <- [{OpenAI, "gpt-4o"}, {OMLX, "Qwen3.8-27B-MLX-8bit"}] do
+  for {gateway, model} <- [{OpenAIChatCompletions, "gpt-4o"}, {OMLX, "Qwen3.8-27B-MLX-8bit"}] do
     @gateway gateway
     @model model
 
@@ -156,7 +160,7 @@ defmodule Mojentic.LLM.Gateways.OpenAIToolRoundtripTest do
          }}
       end)
 
-      broker = Broker.new("gpt-4o", OpenAI)
+      broker = Broker.new("gpt-4o", OpenAIChatCompletions)
 
       assert {:ok, "It's currently 22°C and sunny in Paris."} =
                Broker.generate(broker, [Message.user("What's the weather in Paris?")], [

@@ -2,7 +2,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
   use ExUnit.Case, async: false
   import ExUnit.CaptureLog
   alias Mojentic.LLM.{Broker, ChatSession, CompletionConfig, CompletionError, Message}
-  alias Mojentic.LLM.Gateways.{OpenAI, Ollama, OMLX}
+  alias Mojentic.LLM.Gateways.{OpenAIChatCompletions, Ollama, OMLX}
   alias Mojentic.TestSupport.{DecodingEvidence, ScriptedTransport}
   alias Mojentic.Tracer.TracerSystem
 
@@ -39,7 +39,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
     reply = String.replace(response(503, body), "wire-request-73", secret)
     server = start_supervised!({ScriptedTransport, {self(), [reply]}})
     assert_receive {:transport_id, port}
-    configure(OpenAI, port)
+    configure(OpenAIChatCompletions, port)
     System.put_env("OPENAI_API_KEY", "overloaded")
     owner = self()
 
@@ -55,7 +55,9 @@ defmodule Mojentic.LLM.RecoveryWireTest do
         ]
       )
 
-    assert {:error, error} = OpenAI.complete("gpt-4o", [Message.user(secret)], [], config)
+    assert {:error, error} =
+             OpenAIChatCompletions.complete("gpt-4o", [Message.user(secret)], [], config)
+
     assert error.provider_code == nil
     assert error.provider_request_id == nil
     assert error.http_status == 503
@@ -86,7 +88,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
     assert CompletionError.received_evidence(error).body == body
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       operation <- [:complete, :complete_object, :broker, :broker_object, :session],
       tracing <- [false, true],
       admitted <- [false, true],
@@ -319,7 +321,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
 
   defp body_progress_invoke(gateway, operation, config), do: invoke(gateway, operation, config)
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       operation <- [:complete, :complete_object, :events, :legacy],
       tracing <- [false, true],
       attempts <- [1, 3] do
@@ -474,7 +476,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
   test "dispatched cancellation before headers retains exact request and lifecycle identity" do
     server = start_supervised!({ScriptedTransport, {self(), [:hold]}})
     assert_receive {:transport_id, port}
-    configure(OpenAI, port)
+    configure(OpenAIChatCompletions, port)
     owner = self()
     cancel = make_ref()
 
@@ -492,7 +494,12 @@ defmodule Mojentic.LLM.RecoveryWireTest do
       )
 
     supervisor = start_supervised!(Task.Supervisor)
-    task = Task.Supervisor.async_nolink(supervisor, fn -> invoke(OpenAI, :complete, config) end)
+
+    task =
+      Task.Supervisor.async_nolink(supervisor, fn ->
+        invoke(OpenAIChatCompletions, :complete, config)
+      end)
+
     assert_receive {:transport_request, wire}, 2000
     send(task.pid, {:cancel, cancel})
     assert {:error, error} = Task.await(task, 2000)
@@ -520,7 +527,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
     refute_received {:boundary_trace, %{type: :response_headers}}
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       operation <- [:complete, :complete_object, :events, :legacy],
       tracing <- [true, false],
       interruption <- [:closed, :timeout],
@@ -620,7 +627,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       operation <- [:complete, :complete_object, :events, :legacy],
       attempt <- [1, 2] do
     @gateway gateway
@@ -704,7 +711,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       operation <- [:complete, :complete_object, :events, :legacy] do
     @gateway gateway
     @operation operation
@@ -800,7 +807,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
 
   defp boundary_invoke(gateway, operation, config), do: invoke(gateway, operation, config)
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       operation <- [:complete, :complete_object],
       outcome <- [:retry_success, :exhaustion, :malformed, :capture_failure] do
     @gateway gateway
@@ -932,7 +939,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       operation <- [:complete, :complete_object],
       evidence <- [:empty, :unavailable, :partial] do
     @gateway gateway
@@ -1011,7 +1018,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
       body = Jason.encode!(%{choices: [%{message: %{content: ~s({"answer":"response-secret"})}}]})
       server = start_supervised!({ScriptedTransport, {self(), [response(200, body)]}})
       assert_receive {:transport_id, port}
-      configure(OpenAI, port)
+      configure(OpenAIChatCompletions, port)
       cancel = make_ref()
 
       config =
@@ -1040,7 +1047,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
       task =
         Task.Supervisor.async_nolink(supervisor, fn ->
           if @stage == :before_dispatch, do: send(self(), {:cancel, cancel})
-          invoke(OpenAI, @operation, config)
+          invoke(OpenAIChatCompletions, @operation, config)
         end)
 
       if @stage == :during_capture do
@@ -1067,12 +1074,12 @@ defmodule Mojentic.LLM.RecoveryWireTest do
         start_supervised!({ScriptedTransport, {self(), [response(503, "response-secret")]}})
 
       assert_receive {:transport_id, port}
-      configure(OpenAI, port)
+      configure(OpenAIChatCompletions, port)
 
       config =
         CompletionConfig.new(recovery: [max_attempts: 3, trace_observer: trace_failure(@failure)])
 
-      assert {:error, error} = invoke(OpenAI, :complete, config)
+      assert {:error, error} = invoke(OpenAIChatCompletions, :complete, config)
       assert error.reason == :capture_failed
       assert error.wire_attempt == 1
       assert GenServer.call(server, :requests) == []
@@ -1089,7 +1096,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX], entrypoint <- [:broker, :session] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX], entrypoint <- [:broker, :session] do
     @gateway gateway
     @entrypoint entrypoint
     test "#{gateway} ordinary #{entrypoint} exact trace capture failure prevents tool execution" do
@@ -1193,7 +1200,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
       start_supervised!({ScriptedTransport, {self(), [response(200, body), response(200, "{}")]}})
 
     assert_receive {:transport_id, port}
-    configure(OpenAI, port)
+    configure(OpenAIChatCompletions, port)
     owner = self()
 
     config =
@@ -1203,11 +1210,12 @@ defmodule Mojentic.LLM.RecoveryWireTest do
 
     logs =
       capture_log(fn ->
-        assert {:error, %CompletionError{} = error} = invoke(OpenAI, :complete_object, config)
+        assert {:error, %CompletionError{} = error} =
+                 invoke(OpenAIChatCompletions, :complete_object, config)
 
         DecodingEvidence.assert_failure(
           error,
-          OpenAI,
+          OpenAIChatCompletions,
           :complete_object,
           :invalid_structured_content,
           body,
@@ -1218,7 +1226,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
       end)
 
     assert_receive {:transport_request, request}
-    assert_payload(request, OpenAI, :complete_object)
+    assert_payload(request, OpenAIChatCompletions, :complete_object)
     assert GenServer.call(server, :requests) == [request]
     refute_received {:transport_request, _}
 
@@ -1232,7 +1240,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
         do: refute(logs =~ secret)
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       operation <- [:complete, :complete_object],
       kind <- [
         :invalid_outer_json,
@@ -1292,7 +1300,8 @@ defmodule Mojentic.LLM.RecoveryWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX], operation <- [:complete, :complete_object] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
+      operation <- [:complete, :complete_object] do
     @gateway gateway
     @operation operation
     test "#{gateway} #{operation} Req closure retains ambiguous acceptance and exact cause" do
@@ -1347,7 +1356,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       operation <- [:complete, :complete_object],
       status <- [429, 500, 502, 503, 504, 400, 401] do
     @gateway gateway
@@ -1414,7 +1423,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX] do
     @gateway gateway
     test "#{gateway} real Req closure propagates through broker APIs and session with caller history intact" do
       server = start_supervised!({ScriptedTransport, {self(), ["", "", "", ""]}})
@@ -1476,8 +1485,8 @@ defmodule Mojentic.LLM.RecoveryWireTest do
       )
 
     assert_receive {:transport_id, port}
-    configure(OpenAI, port)
-    broker = Broker.new("gpt-4o", OpenAI, tracer: tracer)
+    configure(OpenAIChatCompletions, port)
+    broker = Broker.new("gpt-4o", OpenAIChatCompletions, tracer: tracer)
     config = CompletionConfig.new(recovery: [])
 
     assert {:error, %CompletionError{}} =
@@ -1494,7 +1503,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
     refute inspect(events) =~ "response-secret"
   end
 
-  defp provider(OpenAI), do: :openai
+  defp provider(OpenAIChatCompletions), do: :openai
   defp provider(Ollama), do: :ollama
   defp provider(OMLX), do: :omlx
 
@@ -1594,7 +1603,8 @@ defmodule Mojentic.LLM.RecoveryWireTest do
     assert payload == expected
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX], operation <- [:complete, :complete_object] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
+      operation <- [:complete, :complete_object] do
     @gateway gateway
     @operation operation
     test "#{gateway} #{operation} real Req 503 recovers with identical full payload and correlated lifecycle" do
@@ -1725,7 +1735,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
         {"Wed, 31 Dec 2025 23:59:00 GMT", 0},
         {"garbage", 0}
       ],
-      gateway <- [OpenAI, Ollama, OMLX],
+      gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       operation <- [:complete, :complete_object] do
     @gateway gateway
     @operation operation
@@ -1791,9 +1801,9 @@ defmodule Mojentic.LLM.RecoveryWireTest do
         {[], :admission_required},
         {[admission: :reject], :rejected}
       ],
-      gateway <- [OpenAI, Ollama, OMLX],
+      gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       operation <- [:complete, :complete_object],
-      gateway != OpenAI or reason != :admission_required do
+      gateway != OpenAIChatCompletions or reason != :admission_required do
     @gateway gateway
     @operation operation
     @policy policy
@@ -1838,7 +1848,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
   end
 
   for phase <- [:request, :admission, :backoff],
-      gateway <- [OpenAI, Ollama, OMLX],
+      gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       operation <- [:complete, :complete_object] do
     @phase phase
     @gateway gateway
@@ -1900,7 +1910,8 @@ defmodule Mojentic.LLM.RecoveryWireTest do
     assert {:ok, %{status_code: 503, body: "response-secret"}} = CompletionError.cause(error)
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX], operation <- [:complete, :complete_object] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
+      operation <- [:complete, :complete_object] do
     @gateway gateway
     @operation operation
     @tag :dispatch_proof
@@ -2010,7 +2021,8 @@ defmodule Mojentic.LLM.RecoveryWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX], operation <- [:complete, :complete_object] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
+      operation <- [:complete, :complete_object] do
     @gateway gateway
     @operation operation
     @tag :dispatch_accounting
@@ -2076,7 +2088,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       operation <- [:complete, :complete_object],
       dispatch <- [:initial, :retry] do
     @gateway gateway
@@ -2215,7 +2227,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
     Jason.encode!(%{choices: [%{message: %{content: content}}]})
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX], caller <- [:broker, :session] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX], caller <- [:broker, :session] do
     @gateway gateway
     @caller caller
     test "#{gateway} #{@caller} real Req recovers after exact tool result without tool replay" do
@@ -2332,7 +2344,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
       )
 
     assert_receive {:transport_id, port}
-    configure(OpenAI, port)
+    configure(OpenAIChatCompletions, port)
 
     config =
       CompletionConfig.new(
@@ -2342,7 +2354,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
 
     assert {:error, :max_tool_iterations_exceeded} =
              Broker.generate(
-               Broker.new("gpt-4o", OpenAI),
+               Broker.new("gpt-4o", OpenAIChatCompletions),
                [Message.user("payload-secret")],
                [tool],
                config
@@ -2400,7 +2412,8 @@ defmodule Mojentic.LLM.RecoveryWireTest do
   defp wire_payload(request),
     do: request |> String.split("\r\n\r\n", parts: 2) |> List.last() |> Jason.decode!()
 
-  for gateway <- [OpenAI, Ollama, OMLX], operation <- [:complete, :complete_object] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
+      operation <- [:complete, :complete_object] do
     @gateway gateway
     @operation operation
     test "#{gateway} #{operation} real Req permanent failure does not retry under bounded recovery" do
@@ -2483,7 +2496,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
     end
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX],
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
       operation <- [:complete, :complete_object],
       decision <- [:allow, :reject] do
     @gateway gateway
@@ -2609,12 +2622,12 @@ defmodule Mojentic.LLM.RecoveryWireTest do
           [
             response(503, "response-secret")
             |> String.replace("Retry-After: 11", "Retry-After: invalid"),
-            response(200, successful_body(OpenAI, :complete))
+            response(200, successful_body(OpenAIChatCompletions, :complete))
           ]}}
       )
 
     assert_receive {:transport_id, port}
-    configure(OpenAI, port)
+    configure(OpenAIChatCompletions, port)
     owner = self()
 
     config =
@@ -2634,14 +2647,15 @@ defmodule Mojentic.LLM.RecoveryWireTest do
         ]
       )
 
-    assert {:ok, _} = invoke(OpenAI, :complete, config)
+    assert {:ok, _} = invoke(OpenAIChatCompletions, :complete, config)
     assert_receive {:delay, 17}
     [first, second] = GenServer.call(server, :requests)
     assert first == second
-    assert_payload(first, OpenAI, :complete)
+    assert_payload(first, OpenAIChatCompletions, :complete)
   end
 
-  for gateway <- [OpenAI, Ollama, OMLX], operation <- [:complete, :complete_object] do
+  for gateway <- [OpenAIChatCompletions, Ollama, OMLX],
+      operation <- [:complete, :complete_object] do
     @gateway gateway
     @operation operation
     test "#{gateway} #{operation} recovery freezes legacy adaptation of history schema tools and controls" do
@@ -2783,11 +2797,11 @@ defmodule Mojentic.LLM.RecoveryWireTest do
         {ScriptedTransport,
          {self(),
           List.duplicate(failure, 4) ++
-            [response(200, successful_body(OpenAI, :complete))]}}
+            [response(200, successful_body(OpenAIChatCompletions, :complete))]}}
       )
 
     assert_receive {:transport_id, port}
-    configure(OpenAI, port)
+    configure(OpenAIChatCompletions, port)
     owner = self()
 
     config =
@@ -2807,7 +2821,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
         ]
       )
 
-    assert {:ok, _} = invoke(OpenAI, :complete, config)
+    assert {:ok, _} = invoke(OpenAIChatCompletions, :complete, config)
 
     for {ceiling, delay} <- [{10, 5}, {20, 10}, {25, 12}, {25, 12}] do
       assert_receive {:ceiling, ^ceiling}
@@ -2816,7 +2830,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
 
     [first | rest] = GenServer.call(server, :requests)
     assert rest == List.duplicate(first, 4)
-    assert_payload(first, OpenAI, :complete)
+    assert_payload(first, OpenAIChatCompletions, :complete)
   end
 
   for failure <- [:raise, :return] do
@@ -2938,7 +2952,7 @@ defmodule Mojentic.LLM.RecoveryWireTest do
     host = "http://127.0.0.1:#{port}"
 
     case gateway do
-      OpenAI -> System.put_env("OPENAI_API_ENDPOINT", host <> "/v1")
+      OpenAIChatCompletions -> System.put_env("OPENAI_API_ENDPOINT", host <> "/v1")
       Ollama -> System.put_env("OLLAMA_HOST", host)
       OMLX -> System.put_env("OMLX_HOST", host)
     end
