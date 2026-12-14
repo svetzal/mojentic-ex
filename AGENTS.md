@@ -1,46 +1,15 @@
 <!-- usage-rules-start -->
 
-## Authorized 3.0.0 implementation scope and coordinated release hold
+## 4.0.0 scope
 
-**Release authorized (Stacey, 2026-10-18).** All six ports passed their 3.0.0 readiness self-assessments and CI on `main`. Publish 3.0.0 now through `foundry release <port> --bump major`, following this file's normal release process. For this release, this lifts the coordinated release hold and any instruction in this section not to bump the version, tag or publish. The CHANGELOG `Unreleased` section becomes the 3.0.0 entry.
+The scope, the rules for every port and the release process for 4.0.0 are in
+[../RELEASE-4.0.0.md](../RELEASE-4.0.0.md). Elixir is the reference port: it lands
+first, and the other ports follow its behaviour where a contract is silent.
 
-The coordinated implementation scope is defined in [../RELEASE-3.0.0.md](../RELEASE-3.0.0.md).
-The owner authorizes the coordinated 3.0.0 scope in that release plan. The
-October 17 Foundry correction plan authorizes a bounded readiness assessment of
-parts 1–5 starting from `f42c5c8`, fixing only demonstrated omissions. Complete
-`CONFORMANCE-3.0.0.md` with named behavioral tests for every binding parts 1–3
-decision and applicability of parts 4–5. Reconcile Unreleased notes and migration
-instructions against changes since 2.1.0. Reuse the existing executable contracts
-and extend fresh consumption of the locally built Hex payload beyond timing to
-recovery, native reasoning, context discovery and request fidelity.
-
-Preserve production Req dispatch after request capture and preparation, response
-observation before capture, retries on one logical clock, continuation resets,
-stream cleanup, request fidelity, reasoning, registry fallback, cancellation,
-admission, privacy, failure identity, bounded history and terminal behavior.
-Rejecting or cancelling before dispatch creates no HTTP traffic or timing.
-Use `MODEL-METADATA-2026-10.md` section 2, SHA-256
-`d9945dca45ce09e2163843263a75b5e93028b00ee1baf191fc3ff13396830e9c`,
-including Stacey’s October 17 precedence, retry-span and continuation-reset
-decisions. The `ts-stream-first-token-v1` reference and additive v2 capture
-regressions at TypeScript commit `54171796a2b02c0f0170d0758d2e3c693ad027c9`
-remain provenance.
-
-Run all project gates, including `scripts/verify-readiness-contract`,
-`scripts/verify-first-token-contract` and `scripts/verify-packaged-first-token`.
-Under the October 17 library self-validation policy, public-API source consumers
-and a fresh consumer of the local Hex payload establish the declared library
-cases. No external port executable pairing or unreleased dependent adoption is
-required. Dependents verify upon adopting a published version. Changed running
-service boundaries still require shared versioned producer/consumer verification.
-Report genuine contract ambiguities for owner resolution. Dependency/runtime
-changes, rebuilding completed features and sibling-repository edits are outside
-this run. Write only in this worktree.
-
-The coordinated release hold remains in force until all six ports are ready and
-the release coordinator authorizes release. Do not tag, publish or bump versions.
-Foundry owns Git finalization for this execution worktree: leave the changes
-uncommitted for review; do not commit, push, merge, rebase or modify refs.
+- [../OPENAI-RESPONSES.md](../OPENAI-RESPONSES.md) is binding. Report a gap or an
+  ambiguity. Do not decide a contract change here.
+- Run every gate in `.hone-gates.json` before you push.
+- Do not bump the version, tag or publish until all six ports are ready.
 
 Why this project exists and what problem does it solve: @CHARTER.md
 
