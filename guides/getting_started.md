@@ -9,7 +9,7 @@ Add Mojentic to your `mix.exs` dependencies:
 ```elixir
 def deps do
   [
-    {:mojentic, "~> 3.0"}
+    {:mojentic, "~> 4.0"}
   ]
 end
 ```
