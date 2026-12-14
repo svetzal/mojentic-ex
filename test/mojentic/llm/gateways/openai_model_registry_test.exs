@@ -37,18 +37,23 @@ defmodule Mojentic.LLM.Gateways.OpenAIModelRegistryTest do
       assert caps.supports_streaming == false
     end
 
-    test "uses pattern matching for unknown gpt-4 variant" do
+    test "never guesses a type from the name of an unregistered model" do
       registry = OpenAIModelRegistry.new()
-      caps = OpenAIModelRegistry.get_model_capabilities(registry, "gpt-4-unknown-variant")
+      unknown = OpenAIModelRegistry.get_model_capabilities(registry, "completely-unknown")
 
-      assert caps.model_type == :chat
-    end
-
-    test "uses pattern matching for unknown o1 variant" do
-      registry = OpenAIModelRegistry.new()
-      caps = OpenAIModelRegistry.get_model_capabilities(registry, "o1-custom")
-
-      assert caps.model_type == :reasoning
+      for model <- [
+            "gpt-4-unknown-variant",
+            "o1-custom",
+            "O3",
+            "gpt-5.4-turbo-experimental",
+            "gpt-5.5-custom",
+            "gpt-6.2-sol",
+            "text-embedding-next"
+          ] do
+        assert OpenAIModelRegistry.get_model_capabilities(registry, model) == unknown
+        assert OpenAIModelRegistry.get_token_limit_param(registry, model) == "max_tokens"
+        refute OpenAIModelRegistry.reasoning_model?(registry, model)
+      end
     end
 
     test "defaults to chat for completely unknown model" do
@@ -165,17 +170,6 @@ defmodule Mojentic.LLM.Gateways.OpenAIModelRegistryTest do
 
       assert caps.supports_tools == false
       assert caps.max_context_tokens == 8000
-    end
-  end
-
-  describe "register_pattern/3" do
-    test "adds new pattern for model type inference" do
-      registry = OpenAIModelRegistry.new()
-
-      new_registry = OpenAIModelRegistry.register_pattern(registry, "custom-prefix", :embedding)
-      caps = OpenAIModelRegistry.get_model_capabilities(new_registry, "my-custom-prefix-model")
-
-      assert caps.model_type == :embedding
     end
   end
 
@@ -362,15 +356,6 @@ defmodule Mojentic.LLM.Gateways.OpenAIModelRegistryTest do
 
       assert OpenAIModelRegistry.get_token_limit_param(registry, "gpt-5.5-pro") ==
                "max_completion_tokens"
-    end
-
-    test "unregistered gpt-5.4/5.5/5.3 variants still pattern-match to reasoning" do
-      registry = OpenAIModelRegistry.new()
-
-      for model <- ["gpt-5.4-turbo-experimental", "gpt-5.5-custom", "gpt-5.3-preview"] do
-        caps = OpenAIModelRegistry.get_model_capabilities(registry, model)
-        assert caps.model_type == :reasoning
-      end
     end
   end
 

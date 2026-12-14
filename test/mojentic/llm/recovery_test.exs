@@ -552,9 +552,9 @@ defmodule Mojentic.LLM.RecoveryTest do
     assert_private(log)
   end
 
-  test "OpenAI parameter adaptation logs exclude the requested model and payload" do
+  test "OpenAI parameter adaptation logs exclude the requested model, value and payload" do
     expect(Mojentic.HTTPMock, :post, fn _url, body, _headers, opts ->
-      assert Jason.decode!(body)["model"] == "credential-secret"
+      assert %{"model" => "o3", "temperature" => 1.0} = Jason.decode!(body)
 
       assert Jason.decode!(body)["messages"] == [
                %{"role" => "user", "content" => "payload-secret"}
@@ -568,14 +568,16 @@ defmodule Mojentic.LLM.RecoveryTest do
       capture_log(fn ->
         assert {:error, %CompletionError{}} =
                  OpenAIChatCompletions.complete(
-                   "credential-secret",
+                   "o3",
                    @messages,
                    [],
-                   CompletionConfig.new(recovery: [], reasoning_effort: :low)
+                   CompletionConfig.new(recovery: [], temperature: 0.375)
                  )
       end)
 
     assert log =~ "parameter adaptation warning"
+    refute log =~ "o3"
+    refute log =~ "0.375"
     assert_private(log)
   end
 

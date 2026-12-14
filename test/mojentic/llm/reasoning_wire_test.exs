@@ -200,15 +200,13 @@ defmodule Mojentic.LLM.ReasoningWireTest do
 
   for operation <- [:complete, :object, :stream, :events] do
     @operation operation
-    test "OpenAI #{@operation} explicitly rejects new controls and native history before HTTP" do
+    test "OpenAI #{@operation} rejects controls without a native equivalent and native history before HTTP" do
       server = server(OpenAIChatCompletions, [])
 
       for opts <- [
             [preserve_reasoning: true],
             [reasoning_profile: ReasoningProfile.qwen3_8()],
-            [reasoning_effort: :disabled],
-            [reasoning_effort: :enabled],
-            [reasoning_effort: :xhigh]
+            [reasoning_effort: :enabled]
           ] do
         error = {:error, :unsupported_openai_reasoning_controls}
 
@@ -391,6 +389,30 @@ defmodule Mojentic.LLM.ReasoningWireTest do
       assert call.name == "count"
       assert call.arguments == %{"value" => 7}
       assert [_request] = requests(server)
+    end
+  end
+
+  for operation <- [:complete, :object, :stream, :events], model <- ["unrelated-name", "o3"] do
+    @operation operation
+    @model model
+    test "OpenAI Chat Completions #{operation} sends every native effort to #{model}" do
+      efforts = [disabled: "none", low: "low", medium: "medium", high: "high", xhigh: "xhigh"]
+
+      server =
+        server(
+          OpenAIChatCompletions,
+          List.duplicate(successful_response(OMLX, @operation), length(efforts))
+        )
+
+      for {effort, _native} <- efforts do
+        config = %CompletionConfig{reasoning_effort: effort}
+
+        OpenAIChatCompletions
+        |> invoke_model(@model, @operation, [Message.user("question")], config)
+        |> assert_success(@operation)
+      end
+
+      assert Enum.map(requests(server), & &1["reasoning_effort"]) == Keyword.values(efforts)
     end
   end
 
@@ -590,17 +612,20 @@ defmodule Mojentic.LLM.ReasoningWireTest do
     end
   end
 
-  defp invoke(gateway, :complete, messages, config),
-    do: gateway.complete("unrelated-name", messages, nil, config)
+  defp invoke(gateway, operation, messages, config),
+    do: invoke_model(gateway, "unrelated-name", operation, messages, config)
 
-  defp invoke(gateway, :object, messages, config),
-    do: gateway.complete_object("unrelated-name", messages, %{}, config)
+  defp invoke_model(gateway, model, :complete, messages, config),
+    do: gateway.complete(model, messages, nil, config)
 
-  defp invoke(gateway, :stream, messages, config),
-    do: gateway.complete_stream("unrelated-name", messages, nil, config) |> Enum.to_list()
+  defp invoke_model(gateway, model, :object, messages, config),
+    do: gateway.complete_object(model, messages, %{}, config)
 
-  defp invoke(gateway, :events, messages, config),
-    do: gateway.complete_stream_events("unrelated-name", messages, config) |> Enum.to_list()
+  defp invoke_model(gateway, model, :stream, messages, config),
+    do: gateway.complete_stream(model, messages, nil, config) |> Enum.to_list()
+
+  defp invoke_model(gateway, model, :events, messages, config),
+    do: gateway.complete_stream_events(model, messages, config) |> Enum.to_list()
 
   defp stream_error(error, operation) when operation in [:stream, :events], do: [error]
   defp stream_error(error, _), do: error

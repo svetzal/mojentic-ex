@@ -38,11 +38,23 @@ defmodule Mojentic.LLM.Gateways.OpenAIModelRegistry do
         }
 
   @type t :: %__MODULE__{
-          models: %{String.t() => model_capabilities()},
-          pattern_mappings: %{String.t() => model_type()}
+          models: %{String.t() => model_capabilities()}
         }
 
-  defstruct models: %{}, pattern_mappings: %{}
+  defstruct models: %{}
+
+  @unregistered %{
+    model_type: :chat,
+    supports_tools: true,
+    supports_streaming: true,
+    supports_vision: false,
+    max_context_tokens: nil,
+    max_output_tokens: nil,
+    supported_temperatures: nil,
+    supports_chat_api: true,
+    supports_completions_api: false,
+    supports_responses_api: false
+  }
 
   @doc """
   Creates a new model registry with default models.
@@ -55,39 +67,20 @@ defmodule Mojentic.LLM.Gateways.OpenAIModelRegistry do
     |> initialize_embedding_models()
     |> initialize_legacy_and_codex_models()
     |> initialize_gpt54_55_models()
-    |> initialize_pattern_mappings()
   end
 
   @doc """
   Gets the capabilities for a specific model.
 
-  Falls back to pattern matching for unknown models, and defaults
-  to chat model capabilities if no match is found.
+  Only an exact entry classifies a model. A model without one gets the chat
+  defaults; its name is never used to guess a type.
   """
   @spec get_model_capabilities(t(), String.t()) :: model_capabilities()
-  def get_model_capabilities(%__MODULE__{models: models, pattern_mappings: patterns}, model_name) do
-    # Direct lookup first
-    case Map.get(models, model_name) do
-      nil ->
-        # Pattern matching for unknown models
-        model_lower = String.downcase(model_name)
-
-        case find_matching_pattern(model_lower, patterns) do
-          nil ->
-            # Default to chat model
-            default_capabilities_for_type(:chat)
-
-          model_type ->
-            default_capabilities_for_type(model_type)
-        end
-
-      capabilities ->
-        capabilities
-    end
-  end
+  def get_model_capabilities(%__MODULE__{models: models}, model_name),
+    do: Map.get(models, model_name, @unregistered)
 
   @doc """
-  Returns an explicitly registered context capacity, without capability pattern fallback.
+  Returns an explicitly registered context capacity.
   Unknown models and entries without a capacity return `{:ok, nil}`.
   """
   @spec get_model_context_window(t(), String.t()) ::
@@ -164,14 +157,6 @@ defmodule Mojentic.LLM.Gateways.OpenAIModelRegistry do
   @spec register_model(t(), String.t(), model_capabilities()) :: t()
   def register_model(%__MODULE__{models: models} = registry, model_name, capabilities) do
     %{registry | models: Map.put(models, model_name, capabilities)}
-  end
-
-  @doc """
-  Registers a pattern for inferring model types.
-  """
-  @spec register_pattern(t(), String.t(), model_type()) :: t()
-  def register_pattern(%__MODULE__{pattern_mappings: patterns} = registry, pattern, model_type) do
-    %{registry | pattern_mappings: Map.put(patterns, pattern, model_type)}
   end
 
   # Private functions
@@ -535,94 +520,5 @@ defmodule Mojentic.LLM.Gateways.OpenAIModelRegistry do
 
       register_model(acc, model, capabilities)
     end)
-  end
-
-  # Pattern mappings for unknown models - Updated 2026-05-21
-  defp initialize_pattern_mappings(registry) do
-    patterns = %{
-      "o1" => :reasoning,
-      "o3" => :reasoning,
-      "o4" => :reasoning,
-      "gpt-5" => :reasoning,
-      "gpt-5.1" => :reasoning,
-      "gpt-5.2" => :reasoning,
-      "gpt-5.3" => :reasoning,
-      "gpt-5.4" => :reasoning,
-      "gpt-5.5" => :reasoning,
-      "gpt-4" => :chat,
-      "gpt-4.1" => :chat,
-      "gpt-3.5" => :chat,
-      "chatgpt" => :chat,
-      "text-embedding" => :embedding,
-      "text-moderation" => :moderation
-    }
-
-    %{registry | pattern_mappings: patterns}
-  end
-
-  defp find_matching_pattern(model_lower, patterns) do
-    Enum.find_value(patterns, fn {pattern, model_type} ->
-      if String.contains?(model_lower, pattern), do: model_type
-    end)
-  end
-
-  defp default_capabilities_for_type(model_type) do
-    case model_type do
-      :reasoning ->
-        %{
-          model_type: :reasoning,
-          supports_tools: false,
-          supports_streaming: false,
-          supports_vision: false,
-          max_context_tokens: nil,
-          max_output_tokens: nil,
-          supported_temperatures: nil,
-          supports_chat_api: true,
-          supports_completions_api: false,
-          supports_responses_api: false
-        }
-
-      :chat ->
-        %{
-          model_type: :chat,
-          supports_tools: true,
-          supports_streaming: true,
-          supports_vision: false,
-          max_context_tokens: nil,
-          max_output_tokens: nil,
-          supported_temperatures: nil,
-          supports_chat_api: true,
-          supports_completions_api: false,
-          supports_responses_api: false
-        }
-
-      :embedding ->
-        %{
-          model_type: :embedding,
-          supports_tools: false,
-          supports_streaming: false,
-          supports_vision: false,
-          max_context_tokens: nil,
-          max_output_tokens: nil,
-          supported_temperatures: nil,
-          supports_chat_api: false,
-          supports_completions_api: false,
-          supports_responses_api: false
-        }
-
-      :moderation ->
-        %{
-          model_type: :moderation,
-          supports_tools: false,
-          supports_streaming: false,
-          supports_vision: false,
-          max_context_tokens: nil,
-          max_output_tokens: nil,
-          supported_temperatures: nil,
-          supports_chat_api: false,
-          supports_completions_api: false,
-          supports_responses_api: false
-        }
-    end
   end
 end

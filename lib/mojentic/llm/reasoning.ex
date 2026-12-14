@@ -15,6 +15,9 @@ defmodule Mojentic.LLM.Reasoning do
   def ollama_control(:enabled), do: true
   def ollama_control(effort), do: to_string(effort)
 
+  def openai_effort(:disabled), do: "none"
+  def openai_effort(effort), do: to_string(effort)
+
   def omlx_controls(body, config) do
     body =
       case config.reasoning_effort do
@@ -50,7 +53,7 @@ defmodule Mojentic.LLM.Reasoning do
 
   defp validate_provider(config, messages, :openai) do
     if config.preserve_reasoning or config.reasoning_profile != nil or
-         config.reasoning_effort in [:disabled, :enabled, :xhigh] or
+         config.reasoning_effort == :enabled or
          Enum.any?(messages, &(&1.reasoning_content != nil)) do
       {:error, :unsupported_openai_reasoning_controls}
     else

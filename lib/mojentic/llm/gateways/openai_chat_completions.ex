@@ -26,6 +26,7 @@ defmodule Mojentic.LLM.Gateways.OpenAIChatCompletions do
 
   alias Mojentic.LLM.Gateway
   alias Mojentic.LLM.GatewayResponse
+  alias Mojentic.LLM.Reasoning
   alias Mojentic.LLM.Tools.Tool
   alias Mojentic.LLM.Gateways.OpenAILegacyStream
   alias Mojentic.LLM.Gateways.OpenAIMessagesAdapter
@@ -36,7 +37,7 @@ defmodule Mojentic.LLM.Gateways.OpenAIChatCompletions do
 
   @impl Gateway
   def complete(model, messages, tools, config) do
-    with :ok <- Mojentic.LLM.Reasoning.validate(config, messages, :openai) do
+    with :ok <- Reasoning.validate(config, messages, :openai) do
       registry = OpenAIModelRegistry.new()
       openai_messages = OpenAIMessagesAdapter.adapt_messages(messages)
       adapted_params = adapt_parameters_for_model(registry, model, config)
@@ -92,7 +93,7 @@ defmodule Mojentic.LLM.Gateways.OpenAIChatCompletions do
 
   @impl Gateway
   def complete_object(model, messages, schema, config) do
-    with :ok <- Mojentic.LLM.Reasoning.validate(config, messages, :openai) do
+    with :ok <- Reasoning.validate(config, messages, :openai) do
       registry = OpenAIModelRegistry.new()
       openai_messages = OpenAIMessagesAdapter.adapt_messages(messages)
       adapted_params = adapt_parameters_for_model(registry, model, config)
@@ -155,7 +156,7 @@ defmodule Mojentic.LLM.Gateways.OpenAIChatCompletions do
         %Mojentic.LLM.CompletionConfig{recovery: recovery} = config
       )
       when not is_nil(recovery) do
-    case Mojentic.LLM.Reasoning.validate(config, messages, :openai) do
+    case Reasoning.validate(config, messages, :openai) do
       :ok ->
         registry = OpenAIModelRegistry.new()
         capabilities = OpenAIModelRegistry.get_model_capabilities(registry, model)
@@ -178,7 +179,7 @@ defmodule Mojentic.LLM.Gateways.OpenAIChatCompletions do
   end
 
   def complete_stream(model, messages, tools, config) do
-    case Mojentic.LLM.Reasoning.validate(config, messages, :openai) do
+    case Reasoning.validate(config, messages, :openai) do
       :ok ->
         registry = OpenAIModelRegistry.new()
         capabilities = OpenAIModelRegistry.get_model_capabilities(registry, model)
@@ -208,7 +209,7 @@ defmodule Mojentic.LLM.Gateways.OpenAIChatCompletions do
         %Mojentic.LLM.CompletionConfig{recovery: recovery} = config
       )
       when not is_nil(recovery) do
-    case Mojentic.LLM.Reasoning.validate(config, messages, :openai) do
+    case Reasoning.validate(config, messages, :openai) do
       :ok ->
         tools = nil
         registry = OpenAIModelRegistry.new()
@@ -233,7 +234,7 @@ defmodule Mojentic.LLM.Gateways.OpenAIChatCompletions do
   end
 
   def complete_stream_events(model, messages, config) do
-    case Mojentic.LLM.Reasoning.validate(config, messages, :openai) do
+    case Reasoning.validate(config, messages, :openai) do
       :ok ->
         registry = OpenAIModelRegistry.new()
         capabilities = OpenAIModelRegistry.get_model_capabilities(registry, model)
@@ -353,22 +354,11 @@ defmodule Mojentic.LLM.Gateways.OpenAIChatCompletions do
         params
       end
 
-    # Add reasoning_effort for reasoning models
-    params =
-      if config.reasoning_effort && capabilities.model_type == :reasoning do
-        Map.put(params, :reasoning_effort, Atom.to_string(config.reasoning_effort))
-      else
-        if config.reasoning_effort && capabilities.model_type != :reasoning do
-          adaptation_warning(
-            config,
-            "Model #{model} is not a reasoning model, ignoring reasoning_effort parameter"
-          )
-        end
-
-        params
-      end
-
-    params
+    if config.reasoning_effort do
+      Map.put(params, :reasoning_effort, Reasoning.openai_effort(config.reasoning_effort))
+    else
+      params
+    end
   end
 
   defp parse_response(body) do

@@ -137,19 +137,20 @@ Newer models using the Responses API:
 - o1-pro, o3-pro
 - o3-deep-research, o4-mini-deep-research
 
-## Pattern Matching
+## Unregistered models
 
-The registry uses pattern matching to infer capabilities for unknown models based on name patterns. For example:
+Only an exact entry classifies a model. The registry does not read the name of a
+model that has no entry, and gives that model the chat defaults: tools and
+streaming are available, every temperature is allowed, and the output limit is
+`max_tokens`.
 
-- Models starting with `o1` are classified as reasoning models
-- Models containing `vision` are marked with vision support
-- Models ending in `instruct` are flagged as completions-only
-
-This allows the registry to handle new model variants without requiring explicit registration.
+Version 3.x guessed a type from the name. For example, it treated `o1-custom` as
+a reasoning model. Version 4.0 removed that, together with `register_pattern/3`.
+Use `register_model/3` to describe a model.
 
 ## Immutability
 
-The registry follows Elixir's immutable data structures. All modification functions (`register_model/3`, `register_pattern/3`) return a new registry instance:
+The registry follows Elixir's immutable data structures. `register_model/3` returns a new registry instance:
 
 ```elixir
 registry1 = OpenAIModelRegistry.new()
@@ -164,11 +165,9 @@ registry2 = OpenAIModelRegistry.register_model(registry1, "custom-model", capabi
 `Mojentic.LLM.Gateways.OpenAI.get_model_context_window(model)` returns an exact
 registry entry's positive capacity as
 `{:ok, %{max_context_tokens: n, field: "registry"}}` without HTTP. Unknown models
-return `{:ok, nil}`, including model names that match capability patterns.
+return `{:ok, nil}`.
 `OpenAIModelRegistry.get_model_context_window(registry, model)` also supports
 caller-managed registries. Missing capacities return `{:ok, nil}`; invalid
 non-nil capacities return `{:error, :invalid_response}`.
 
-The existing capability and parameter-selection pattern fallbacks remain in
-place for completions. They never establish a discovered capacity. Registry
-metadata is static knowledge, not a measurement of a server's loaded context.
+Registry metadata is static knowledge, not a measurement of a server's loaded context.

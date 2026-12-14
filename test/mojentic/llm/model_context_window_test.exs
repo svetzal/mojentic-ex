@@ -52,19 +52,15 @@ defmodule Mojentic.LLM.ModelContextWindowTest do
     end
   end
 
-  test "registry metadata does not alter capability or pattern fallback" do
+  test "an unregistered model has no window and keeps the chat token limit" do
     registry = OpenAIModelRegistry.new()
 
     for model <- ["gpt-5.4-unknown", "o1-custom", "completely-unknown"] do
       capabilities = OpenAIModelRegistry.get_model_capabilities(registry, model)
-      parameter = OpenAIModelRegistry.get_token_limit_param(registry, model)
       assert {:ok, nil} = OpenAIModelRegistry.get_model_context_window(registry, model)
       assert OpenAIModelRegistry.get_model_capabilities(registry, model) == capabilities
-      assert OpenAIModelRegistry.get_token_limit_param(registry, model) == parameter
+      assert OpenAIModelRegistry.get_token_limit_param(registry, model) == "max_tokens"
     end
-
-    assert OpenAIModelRegistry.get_token_limit_param(registry, "o1-custom") ==
-             "max_completion_tokens"
   end
 
   test "registry entries without a positive known capacity never invent a window" do

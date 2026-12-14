@@ -832,6 +832,7 @@ defmodule Mojentic.LLM.ImmutableRequestWireTest do
             "temperature" => 0.6,
             "max_tokens" => 73,
             "top_p" => 0.8,
+            "reasoning_effort" => "high",
             "response_format" => %{
               "type" => "json_schema",
               "json_schema" => %{"name" => "response", "schema" => schema()}
