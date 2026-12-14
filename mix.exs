@@ -124,6 +124,7 @@ defmodule Mojentic.MixProject do
         "guides/chat_sessions.md": [title: "Chat Sessions"],
         "guides/streaming.md": [title: "Streaming"],
         "guides/embeddings.md": [title: "Embeddings"],
+        "guides/openai.md": [title: "OpenAI Gateways"],
         "guides/openai_model_registry.md": [title: "OpenAI Model Registry"],
         "guides/omlx.md": [title: "oMLX Gateway"],
         "AGENTS.md": [title: "AI Assistant Guidelines"]

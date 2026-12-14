@@ -222,6 +222,36 @@ stored at finalization. Failed or consumer-halted retention streams cannot
 finalize successfully. Use completed `Broker.generate_response/4` results and
 `Message.reasoning_content` when managing native history across outer turns.
 
+## OpenAI reasoning across turns
+
+With `Mojentic.LLM.Gateways.OpenAI`, a session can also keep the model's encrypted
+reasoning for later user turns:
+
+```elixir
+{:ok, plan, session} = ChatSession.send(session, "Plan the work", preserve_reasoning: true)
+{:ok, next, session} = ChatSession.send(session, "Start", preserve_reasoning: true)
+```
+
+The session then keeps every message of the turn, with its tool calls and tool
+results, and not only the question and the answer. Without the option, the history
+is the question and the answer. Set the option on each send whose reasoning you
+want to keep.
+
+Reasoning is tied to everything before it. The API discards the reasoning that
+follows a change in the history:
+
+- The session removes its oldest messages to stay in `max_context`. All reasoning
+  that it still holds is then lost. Set `max_context` high enough for the
+  conversation.
+- You change the system prompt or edit a message. If you edit an assistant message,
+  also set its `native_items` to `nil`.
+
+The conversation continues without an error. The response metadata reports the loss
+under `"input_transformations"`, and the gateway logs a warning.
+
+`token_count/1` does not include encrypted reasoning, because a local tokenizer
+cannot count it. The provider's `usage` does.
+
 ## Request fidelity
 
 The session temperature defaults to `nil`; the provider chooses its setting.

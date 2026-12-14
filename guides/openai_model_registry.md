@@ -1,6 +1,6 @@
 # OpenAI Model Registry
 
-The OpenAI Model Registry manages model-specific configurations, capabilities, and parameter requirements for OpenAI models. The registry is an immutable struct that classifies models and tracks their capabilities, enabling the broker to make appropriate API calls with correct parameters.
+The OpenAI Model Registry manages model-specific configurations, capabilities, and parameter requirements for OpenAI models. The registry is an immutable struct that classifies models and tracks their capabilities, so that the Chat Completions gateway can send the correct parameters. The Responses gateway does not use it to build requests. Both gateways use it to look up context windows. See the [OpenAI guide](openai.md).
 
 ## Model Types
 
@@ -33,7 +33,7 @@ Each model has an associated capabilities map with the following fields:
 
 OpenAI models support three different API endpoints:
 
-- **Chat API** - `/v1/chat/completions` - Most models use this endpoint (default)
+- **Chat API** - `/v1/chat/completions` - Most models have this endpoint
 - **Completions API** - `/v1/completions` - Legacy models (babbage-002, davinci-002, gpt-3.5-turbo-instruct)
 - **Responses API** - `/v1/responses` - Newer models (gpt-5-pro, codex-mini-latest, o1-pro)
 
@@ -41,7 +41,7 @@ Some models support multiple endpoints:
 - `gpt-4o-mini` supports both Chat and Completions
 - `gpt-5.1` supports both Chat and Responses
 
-Note: The current gateway implementation only calls the Chat API. The endpoint support flags are informational and will be used in future gateway enhancements.
+The endpoint flags are for information. They do not select a gateway: `Mojentic.LLM.Gateways.OpenAI` always calls the Responses API, and `Mojentic.LLM.Gateways.OpenAIChatCompletions` always calls the Chat API.
 
 ## Usage
 

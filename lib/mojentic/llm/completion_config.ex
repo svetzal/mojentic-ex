@@ -41,13 +41,17 @@ defmodule Mojentic.LLM.CompletionConfig do
   `:high` and `:xhigh`, whatever the model is. The provider decides what a model
   supports, and its HTTP 400 is the error. OpenAI has no plain "enabled", so
   `:enabled` fails before HTTP with `:unsupported_openai_reasoning_controls`. A
-  `reasoning_profile` and `reasoning_content` history fail in the same way.
+  `reasoning_profile` and `reasoning_content` history fail in the same way, and so
+  does `preserve_reasoning` on Chat Completions. On the Responses API it makes
+  `Mojentic.LLM.ChatSession` keep encrypted reasoning across user turns; inside a
+  tool loop the broker always keeps it.
 
   `temperature`, `num_ctx` and `max_tokens` default to `nil`: gateways omit
   unset fields so model/server defaults apply. Explicit zero temperature is kept.
   `num_ctx` is an Ollama request setting, independent of ChatSession trimming.
   `max_tokens` is the only output limit: Ollama sends `options.num_predict`,
-  OpenAI sends `max_tokens` (or `max_completion_tokens` for registered reasoning models),
+  OpenAI sends `max_output_tokens` on Responses, and `max_tokens` (or
+  `max_completion_tokens` for registered reasoning models) on Chat Completions,
   and oMLX sends `max_tokens`. The separate `num_predict` config field is removed.
   To restore the old limits, explicitly set `temperature: 1.0`,
   `num_ctx: 32_768`, and `max_tokens: 16_384`.

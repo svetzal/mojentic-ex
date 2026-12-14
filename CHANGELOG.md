@@ -7,6 +7,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes and migration
+
+1. **`Mojentic.LLM.Gateways.OpenAI` uses the OpenAI Responses API** (`/responses`).
+   OpenAI's newer reasoning models accept function tools only there. **If
+   `OPENAI_API_ENDPOINT` points to another OpenAI-compatible server, change the
+   gateway to `Mojentic.LLM.Gateways.OpenAIChatCompletions`.** That module sends the
+   same requests as 3.x, except for the reasoning changes below. The endpoint and
+   the model name never select the API. For OpenAI itself, on the Responses API:
+   - `usage` has `"input_tokens"` and `"output_tokens"` in place of
+     `"prompt_tokens"` and `"completion_tokens"`.
+   - `temperature`, `top_p` and `max_tokens` (as `max_output_tokens`) are sent for
+     every model. Some models reject `temperature`, and the HTTP 400 is the error.
+     Remove the setting for those models.
+   - Each request sets `store: false`.
+   - `Broker.generate_stream/4` yields `{:error, {:incomplete_completion, evidence}}`
+     for a truncated or refused response.
+2. **Reasoning effort is sent as you set it, on both OpenAI gateways.** `:disabled`
+   sends `none`, and `:xhigh` sends `xhigh`. Both failed before. `:low`, `:medium` and
+   `:high` are sent for every model. 3.x dropped them with a warning for a model that
+   it did not know as a reasoning model. Remove the setting for a model that does not
+   support it. `:enabled` still fails before the request.
+3. **The OpenAI model registry does not guess from a model's name.**
+   `OpenAIModelRegistry.register_pattern/3` and the `pattern_mappings` field are
+   removed. On Chat Completions, an unregistered model gets `max_tokens`, also when
+   its name contains `o1`, `o3`, `o4` or `gpt-5`.
+4. **`Broker.generate_object/4` returns `{:error, {:incomplete_completion, reason}}`**
+   when a refusal or an incomplete response has no object. It returned
+   `{:error, :invalid_response}`.
+
+### Added
+
+- `Mojentic.LLM.Gateways.OpenAIChatCompletions`, for servers that have only Chat
+  Completions.
+- `native_items` on `Message` and `GatewayResponse` (`Mojentic.LLM.NativeItems`):
+  the provider's own record of an assistant turn, with its encrypted reasoning. The
+  broker always sends it back inside a tool loop, because without it the model loses
+  its reasoning and the API does not report that. If you edit an assistant message,
+  set its `native_items` to `nil`.
+- `ChatSession` accepts `preserve_reasoning: true` with the Responses API, and then
+  keeps the whole turn, with its tool calls and results, for later user turns.
+- Response metadata reports reasoning that the API did not use, under
+  `"input_transformations"`, and the gateway logs a warning.
+- Retained reasoning without `encrypted_content` fails before the request with
+  `:missing_encrypted_reasoning`.
+- Trace events for LLM calls and responses record the OpenAI API in `metadata`, under
+  `:api`. `LLMCallTracerEvent` has a new `metadata` field.
+- Recovery capabilities for `:openai_responses`. The `:openai` entry describes Chat
+  Completions.
+- An [OpenAI guide](guides/openai.md), and the live example
+  `examples/openai_responses_tools.exs`.
+
+### Fixed
+
+- `ChatSession` no longer starts a trimmed history with a tool result whose call was
+  removed. Providers reject such a history.
+- With recovery enabled, a successful response that contains `"error": null` is no
+  longer reported as a provider error.
+
 ### Changed
 
 - Upgraded the dev/test-only `sobelow` security analyzer from 0.16.0 to 0.19.0.

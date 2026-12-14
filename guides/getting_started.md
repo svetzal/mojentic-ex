@@ -47,12 +47,14 @@ ollama pull phi4:14b
 3. Use `Mojentic.LLM.Gateways.OMLX` as the broker's gateway. See the
    [oMLX Gateway](omlx.md) guide.
 
-### Setting up OpenAI (Planned)
+### Setting up OpenAI
 
-```elixir
-# Set your API key
-System.put_env("OPENAI_API_KEY", "your-api-key")
-```
+1. Set `OPENAI_API_KEY`.
+2. Use `Mojentic.LLM.Gateways.OpenAI` as the broker's gateway.
+3. For another server that has only Chat Completions, set `OPENAI_API_ENDPOINT` and
+   use `Mojentic.LLM.Gateways.OpenAIChatCompletions`.
+
+See the [OpenAI Gateways](openai.md) guide.
 
 ## Your First LLM Call
 

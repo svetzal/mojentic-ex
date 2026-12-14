@@ -3,12 +3,12 @@ defmodule Mojentic do
   Mojentic is an LLM integration framework for Elixir.
 
   Mojentic provides a clean abstraction over multiple LLM providers
-  (OpenAI, Ollama, Anthropic) with tool support, structured output
+  (OpenAI, Ollama, oMLX) with tool support, structured output
   generation, and an event-driven agent system.
 
   ## Features
 
-  - 🔌 **Multiple Providers**: OpenAI, Ollama, Anthropic (Ollama implemented in Phase 1)
+  - 🔌 **Multiple Providers**: OpenAI, Ollama, oMLX
   - 🛠️ **Tool Support**: Allow LLMs to call functions
   - 📊 **Structured Output**: Type-safe response parsing with JSON schemas
   - 🔍 **Observability**: Built-in tracing system (coming in Phase 2)
@@ -61,7 +61,8 @@ defmodule Mojentic do
 
   - `Mojentic.LLM.Broker` - Main interface for LLM interactions
   - `Mojentic.LLM.Gateway` - Behaviour for LLM provider implementations
-  - Gateway implementations: `Ollama`, `OpenAI` (planned), `Anthropic` (planned)
+  - Gateway implementations: `Ollama`, `OpenAI` (Responses API),
+    `OpenAIChatCompletions` (other OpenAI-compatible servers), `OMLX`
   - Message models and adapters
   - Tool system via behaviours
   - `Mojentic.Error` - Standardized error types and helpers

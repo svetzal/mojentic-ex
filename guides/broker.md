@@ -264,11 +264,13 @@ config = CompletionConfig.new(
 
 `CompletionConfig.new()` leaves `temperature`, `num_ctx` and `max_tokens` unset.
 All adapters omit them, including on tool continuations and retries. Ollama sends
-an explicit `max_tokens` as `options.num_predict`; OpenAI uses `max_tokens` or
-`max_completion_tokens` for reasoning models; oMLX uses `max_tokens`.
+an explicit `max_tokens` as `options.num_predict`; OpenAI uses `max_output_tokens`
+on the Responses API, and `max_tokens` or `max_completion_tokens` on Chat
+Completions; oMLX uses `max_tokens`.
 `num_ctx` only affects Ollama. `top_p` is supported by all three; `top_k` is
-supported by Ollama and oMLX. OpenAI still adapts an explicit unsupported
-fixed temperature to 1.0 and warns when dropping non-reasoning-model effort.
+supported by Ollama and oMLX. The OpenAI Chat Completions gateway still
+adapts an explicit unsupported temperature to 1.0 for a registered model. See the
+[OpenAI guide](openai.md) for both OpenAI gateways.
 
 Replace `CompletionConfig.new(num_predict: n)` with
 `CompletionConfig.new(max_tokens: n)`. To restore the previous defaults:
@@ -287,13 +289,11 @@ which can increase generation length and cost. oMLX also uses server defaults.
 
 ### Reasoning Effort
 
-For reasoning models (like OpenAI's o1/o3 series) or when using Ollama with extended thinking, you can control the reasoning effort level:
+You can control how much a model reasons:
 
 ```elixir
-# Enable extended reasoning (Ollama)
-# or control reasoning effort for OpenAI reasoning models
 config = CompletionConfig.new(
-  reasoning_effort: :high  # :low, :medium, or :high
+  reasoning_effort: :high  # :disabled, :enabled, :low, :medium, :high or :xhigh
 )
 
 messages = [Message.user("Think deeply about the implications of quantum computing")]
@@ -309,7 +309,7 @@ messages = [Message.user("Think deeply about the implications of quantum computi
 }} = Broker.complete(broker, messages, config)
 ```
 
-**OpenAI Gateway**: For reasoning models (o1, o3 series), the `reasoning_effort` parameter (`:low`, `:medium`, `:high`) is passed directly to the API. For non-reasoning models, the parameter is ignored with a warning logged.
+**OpenAI gateways**: the effort is sent for every model, and the provider returns HTTP 400 when the model does not support it. `:disabled` sends `none`. `:enabled` has no OpenAI equivalent and fails before the request.
 
 ## Best Practices
 
@@ -504,8 +504,10 @@ reason and provider metadata, as far as they arrived. Other failures leave them
 
 Each gateway reports what its provider reports:
 
-- OpenAI: `usage` is the response `usage` object. Single-turn stream requests set
-  `stream_options: %{include_usage: true}` so the provider reports usage.
+- OpenAI: `usage` is the response `usage` object. On Chat Completions, single-turn
+  stream requests set `stream_options: %{include_usage: true}` so the provider
+  reports usage. `metadata` records the API under `:api`, as `"responses"` or
+  `"chat_completions"`. Traces never contain native items.
 - Ollama: `usage` holds `prompt_eval_count` and `eval_count`, `finish_reason` is
   `done_reason`, and `metadata` holds the reported durations in nanoseconds. On a
   single-turn stream the durations come from the final frame.
@@ -639,7 +641,8 @@ Native reasoning is separate from visible content and tool results. A single
 response from `Broker.generate_response/4` exposes `GatewayResponse.thinking`.
 For manual outer-turn history, copy it to the completed assistant message's
 `reasoning_content`; never construct history from an incomplete response.
-OpenAI rejects this native history extension.
+OpenAI rejects `reasoning_content`. Its Responses API returns encrypted reasoning in
+`native_items` instead; see the [OpenAI guide](openai.md#reasoning-between-requests).
 
 ```elixir
 alias Mojentic.LLM.{CompletionConfig, ReasoningProfile}
@@ -664,9 +667,10 @@ alongside content and tool calls in each subsequent Broker tool request; it
 does not enable thinking or change tool execution identity. Failed or cancelled
 streams never execute pending tools or create a continuation. oMLX also requests
 `chat_template_kwargs.preserve_thinking`; forced server settings can override it.
-Ollama sends `thinking` history; oMLX sends `reasoning_content`. OpenAI's history
-format and existing `:low`, `:medium`, `:high` controls remain unchanged; the new
-controls, profiles and retention fail explicitly there.
+Ollama sends `thinking` history; oMLX sends `reasoning_content`. The OpenAI
+gateways reject `:enabled`, profiles and `reasoning_content`. Chat Completions also
+rejects `preserve_reasoning`. Responses accepts it, and always sends its own
+reasoning back inside a tool loop.
 
 Local legacy streams yield `{:thinking, text}` separately from visible strings
 at the Broker boundary. Handle these tuples without rendering them as answers.
@@ -687,5 +691,5 @@ profile effort returns `{:unsupported_reasoning_effort, profile_name, effort}`;
 unsupported retention returns `{:unsupported_reasoning_history, profile_name}`.
 Malformed controls/profiles return `:invalid_reasoning_controls` or
 `:invalid_reasoning_profile`. OpenAI returns
-`:unsupported_openai_reasoning_controls` for the new controls or native history.
+`:unsupported_openai_reasoning_controls` for the controls that it does not have.
 Handle these configuration errors directly; they do not dispatch an inference.

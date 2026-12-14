@@ -71,25 +71,25 @@ broker
 end)
 ```
 
-OpenAI, oMLX and Ollama support this API. oMLX follows the OpenAI-compatible
+OpenAI, oMLX and Ollama support this API. oMLX follows the Chat Completions
 column, with native reasoning and keepalive handling described below. Completion
 rules:
 
-| Outcome | OpenAI-compatible | Ollama |
-| ------- | ----------------- | ------ |
-| `{:completed, evidence}` | `finish_reason: "stop"` and `data: [DONE]` | final frame with `done: true` and `done_reason: "stop"` |
-| `{:error, {:incomplete_completion, evidence}}` | `[DONE]` with any other finish reason | any other `done_reason`, or none |
-| `{:error, {:incomplete_stream, evidence}}` | end of stream without `[DONE]` | end of stream without a `done: true` frame |
-| `{:error, {:provider_error, error}}` | an `error` event | an `error` frame |
-| `{:error, {:provider_error, %{status: status}}}` | a non-2xx HTTP status | a non-2xx HTTP status |
-| `{:error, {:request_failed, reason}}` | the connection or body read failed, including `:timeout` | the same |
-| `{:error, :unexpected_tool_calls}` | a tool-call delta | a message with `tool_calls` |
-| `{:error, :invalid_stream_event}` | a malformed event | a malformed frame |
+| Outcome | OpenAI Responses | Chat Completions, oMLX | Ollama |
+| ------- | ---------------- | ---------------------- | ------ |
+| `{:completed, evidence}` | `response.completed` with the finish reason `stop` | `finish_reason: "stop"` and `data: [DONE]` | final frame with `done: true` and `done_reason: "stop"` |
+| `{:error, {:incomplete_completion, evidence}}` | `response.incomplete`, or a refusal | `[DONE]` with any other finish reason | any other `done_reason`, or none |
+| `{:error, {:incomplete_stream, evidence}}` | end of stream without a terminal event | end of stream without `[DONE]` | end of stream without a `done: true` frame |
+| `{:error, {:provider_error, error}}` | `response.failed` or an `error` event | an `error` event | an `error` frame |
+| `{:error, {:provider_error, %{status: status}}}` | a non-2xx HTTP status | a non-2xx HTTP status | a non-2xx HTTP status |
+| `{:error, {:request_failed, reason}}` | the connection or body read failed, including `:timeout` | the same | the same |
+| `{:error, :unexpected_tool_calls}` | a `function_call` item | a tool-call delta | a message with `tool_calls` |
+| `{:error, :invalid_stream_event}` | a malformed event | a malformed event | a malformed frame |
 
 `evidence` for an incomplete completion has the same shape as for completion:
 finish reason, usage, provider model and provider metadata. For an incomplete
 stream, `evidence` holds whatever arrived before the stream ended, in the same
-shape, or is `nil` when nothing arrived. An OpenAI stream can have reported the
+shape, or is `nil` when nothing arrived. A Chat Completions stream can have reported the
 model, a finish reason and usage; an Ollama stream retains any reported usage and timing fields, even when
 those fields arrive before its final frame.
 
@@ -119,6 +119,10 @@ connection setup and idle waits between chunks. Applications must also bound the
 entire call, including connection initialization; a streaming provider can emit
 reasoning for a long time before it emits answer content.
 
+On the OpenAI Responses API, `generate_stream` also yields
+`{:error, {:incomplete_completion, evidence}}` for an unfinished response. It runs
+tools only after `response.completed`.
+
 Existing `generate_stream` yields visible strings and separate native thinking tuples for interactive
 consumers. It does not provide this terminal proof.
 
@@ -127,7 +131,10 @@ consumers. It does not provide this terminal proof.
 `CompletionConfig.response_format` carries an optional response format. Every
 gateway forwards it the same way in streaming and non-streaming requests:
 
-| `response_format` | OpenAI-compatible body | Ollama body |
+On the Responses API the format goes in `text.format`, with `strict: false` for a
+schema.
+
+| `response_format` | Chat Completions and oMLX body | Ollama body |
 | ----------------- | ---------------------- | ----------- |
 | `nil` | no `response_format` | no `format` |
 | `%{type: :text}` | `response_format: %{type: "text"}` | no `format` |
@@ -558,11 +565,10 @@ including tool result IDs.
 `temperature`, `num_ctx` and `max_tokens` are optional and have no defaults.
 Unset parameters are omitted in ordinary, structured, event and legacy stream
 requests. `max_tokens` is the only output limit: Ollama sends
-`options.num_predict`, OpenAI uses `max_tokens` or `max_completion_tokens`, and
-oMLX uses `max_tokens`. Explicit zero temperature and supported sampling controls
-survive the stream paths. OpenAI drops `top_k` and warns when dropping effort on
-a non-reasoning model; fixed-temperature adaptation applies only to explicit
-temperatures. oMLX ignores `num_ctx`. Native reasoning remains separate from
+`options.num_predict`, OpenAI uses `max_output_tokens` (Responses), or `max_tokens`
+or `max_completion_tokens` (Chat Completions), and oMLX uses `max_tokens`. Explicit zero temperature and supported sampling controls
+survive the stream paths. OpenAI has no `top_k`. Only Chat Completions adapts an
+explicit temperature, for a registered model with a fixed one. oMLX ignores `num_ctx`. Native reasoning remains separate from
 content; exact effort controls and opt-in completed continuation retention follow
 the [Broker reasoning guidance](broker.md#native-reasoning-3-0-migration).
 

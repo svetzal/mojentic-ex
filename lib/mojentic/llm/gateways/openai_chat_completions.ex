@@ -2,6 +2,9 @@ defmodule Mojentic.LLM.Gateways.OpenAIChatCompletions do
   @moduledoc """
   Gateway for OpenAI's Chat Completions API, and for servers that copy it.
 
+  Use `Mojentic.LLM.Gateways.OpenAI` for OpenAI itself. Its newer reasoning models
+  reject function tools on this API.
+
   It sends completions to `/chat/completions`. It supports text generation,
   structured output, tool calls, streaming and embeddings.
 

@@ -4,8 +4,8 @@
 `Mojentic.LLM.Gateways.OMLX` connects the broker to it.
 
 oMLX uses the OpenAI chat completions protocol, but do not use the OpenAI
-gateway for it. The OpenAI gateway changes requests for model names that it
-does not know, drops the model's reasoning, and reads the OpenAI environment
+gateways for it. `OpenAI` calls an API that this gateway does not use.
+`OpenAIChatCompletions` drops the model's reasoning. Both read the OpenAI environment
 variables. The oMLX gateway sends each configured parameter unchanged, for
 every model name.
 

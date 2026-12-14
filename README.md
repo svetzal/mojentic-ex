@@ -120,6 +120,8 @@ mix run examples/tool_usage.exs
 ### Environment Variables
 
 - `OLLAMA_HOST` - Ollama server URL (default: `http://localhost:11434`)
+- `OPENAI_API_KEY` - OpenAI API key
+- `OPENAI_API_ENDPOINT` - OpenAI base URL (default: `https://api.openai.com/v1`). For a server that has only Chat Completions, also use the `OpenAIChatCompletions` gateway
 
 ## Architecture
 
@@ -129,7 +131,7 @@ Mojentic is structured in three layers:
 
 - `Mojentic.LLM.Broker` - Main interface for LLM interactions
 - `Mojentic.LLM.Gateway` - Behaviour for LLM provider implementations
-- Gateway implementations: `Ollama`, `OpenAI`
+- Gateway implementations: `Ollama`, `OpenAI` (Responses API), `OpenAIChatCompletions` (other OpenAI-compatible servers), `OMLX`
 - `Mojentic.LLM.ChatSession` - Conversational session management
 - `Mojentic.LLM.TokenizerGateway` - Token counting
 - `Mojentic.LLM.EmbeddingsGateway` - Vector embeddings

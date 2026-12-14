@@ -104,6 +104,6 @@ Pass the same `CompletionConfig` used for ordinary completion to
 exact boolean or named `think` values; oMLX sends `enable_thinking` or exact
 `reasoning_effort` and requests `preserve_thinking` when retention is enabled.
 A caller-selected profile rejects unsupported controls before HTTP. Omitted
-effort stays unknown. OpenAI rejects the new local reasoning controls while
-preserving existing low/medium/high behavior. See the Broker guide for profiles
+effort stays unknown. OpenAI sends each named effort, and rejects
+`:enabled` and profiles. See the Broker guide for profiles
 and native history; reasoning is never merged into the returned JSON object.
