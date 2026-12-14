@@ -111,6 +111,22 @@ defmodule Mojentic.LLM.Broker do
   defp private_trace_value(%CompletionConfig{recovery: nil}, value, _safe), do: value
   defp private_trace_value(_config, _value, safe), do: safe
 
+  # Native items are private evidence. Only the wire observer records them.
+  defp traceable(messages), do: Enum.map(messages, &%{&1 | native_items: nil})
+
+  defp trace_metadata(broker, metadata) do
+    case api_metadata(broker.gateway) do
+      api when map_size(api) == 0 -> metadata
+      api -> Map.merge(metadata || %{}, api)
+    end
+  end
+
+  defp api_metadata(gateway) do
+    if Code.ensure_loaded?(gateway) and function_exported?(gateway, :completion_api, 0),
+      do: %{api: gateway.completion_api()},
+      else: %{}
+  end
+
   defp generate_correlation_id do
     UUID.uuid4()
   end
@@ -150,9 +166,15 @@ defmodule Mojentic.LLM.Broker do
   """
   # Native reasoning stays separate and is retained only when explicitly enabled.
   def generate(broker, messages, tools \\ nil, config \\ nil) do
-    config = config || %CompletionConfig{}
-    do_generate(broker, messages, tools, config, config.max_tool_iterations)
+    with {:ok, text, _conversation} <-
+           generate_conversation(broker, messages, tools, config || %CompletionConfig{}),
+         do: {:ok, text}
   end
+
+  @doc false
+  # For ChatSession: also returns the conversation, with this turn's messages added.
+  def generate_conversation(broker, messages, tools, config),
+    do: do_generate(broker, messages, tools, config, config.max_tool_iterations)
 
   @doc "Returns one native response without executing tools or changing caller context."
   def generate_response(broker, messages, tools \\ nil, config \\ nil) do
@@ -162,8 +184,9 @@ defmodule Mojentic.LLM.Broker do
 
     Tracer.record_llm_call(broker.tracer,
       model: private_trace_value(config, broker.model, "[redacted]"),
-      messages: private_trace_value(config, messages, []),
+      messages: private_trace_value(config, traceable(messages), []),
       temperature: config.temperature,
+      metadata: api_metadata(broker.gateway),
       tools: private_trace_value(config, tools_for_tracer, nil),
       source: __MODULE__,
       correlation_id: broker.correlation_id
@@ -187,7 +210,7 @@ defmodule Mojentic.LLM.Broker do
         usage: private_trace_value(config, response.usage, nil),
         provider_model: private_trace_value(config, response.model, nil),
         finish_reason: private_trace_value(config, response.finish_reason, nil),
-        metadata: private_trace_value(config, response.metadata, %{}),
+        metadata: trace_metadata(broker, private_trace_value(config, response.metadata, %{})),
         content: private_trace_value(config, response.content || "", ""),
         tool_calls: private_trace_value(config, response.tool_calls, []),
         call_duration_ms: call_duration_ms,
@@ -204,7 +227,7 @@ defmodule Mojentic.LLM.Broker do
          :ok <- completed_reasoning_response(response, config) do
       case response.tool_calls do
         [] ->
-          finish_generation(response)
+          finish_generation(response, messages, config)
 
         _tool_calls ->
           handle_tool_calls(
@@ -227,11 +250,19 @@ defmodule Mojentic.LLM.Broker do
 
   defp completed_reasoning_response(_response, _config), do: :ok
 
-  defp finish_generation(%{finish_reason: reason} = response) when reason in [nil, "stop"],
-    do: {:ok, response.content || ""}
+  defp finish_generation(%{finish_reason: reason} = response, messages, config)
+       when reason in [nil, "stop"],
+       do: {:ok, response.content || "", finished(messages, response, config)}
 
-  defp finish_generation(response),
+  defp finish_generation(response, _messages, _config),
     do: {:error, {:incomplete_completion, response.finish_reason}}
+
+  defp finished(messages, response, config),
+    do: messages ++ [%{build_assistant_message(response, config) | tool_calls: nil}]
+
+  # The calls have no results, so the message keeps the text only.
+  defp unanswered(messages, response),
+    do: messages ++ [Message.assistant(response.content || "")]
 
   @doc """
   Generates structured object response from the LLM.
@@ -275,8 +306,9 @@ defmodule Mojentic.LLM.Broker do
     # Record LLM call in tracer
     Tracer.record_llm_call(broker.tracer,
       model: private_trace_value(config, broker.model, "[redacted]"),
-      messages: private_trace_value(config, messages, []),
+      messages: private_trace_value(config, traceable(messages), []),
       temperature: config.temperature,
+      metadata: api_metadata(broker.gateway),
       tools: nil,
       source: __MODULE__,
       correlation_id: broker.correlation_id
@@ -300,7 +332,7 @@ defmodule Mojentic.LLM.Broker do
         usage: private_trace_value(config, response.usage, nil),
         provider_model: private_trace_value(config, response.model, nil),
         finish_reason: private_trace_value(config, response.finish_reason, nil),
-        metadata: private_trace_value(config, response.metadata, %{}),
+        metadata: trace_metadata(broker, private_trace_value(config, response.metadata, %{})),
         content: private_trace_value(config, inspect(response.object), ""),
         tool_calls: [],
         call_duration_ms: call_duration_ms,
@@ -308,12 +340,15 @@ defmodule Mojentic.LLM.Broker do
         correlation_id: broker.correlation_id
       )
 
-      case response.object do
-        nil -> Error.invalid_response()
-        object -> {:ok, object}
-      end
+      object_result(response)
     end
   end
+
+  defp object_result(%{object: nil, finish_reason: reason}) when reason not in [nil, "stop"],
+    do: {:error, {:incomplete_completion, reason}}
+
+  defp object_result(%{object: nil}), do: Error.invalid_response()
+  defp object_result(%{object: object}), do: {:ok, object}
 
   @doc """
   Generates streaming text response from the LLM.
@@ -366,18 +401,37 @@ defmodule Mojentic.LLM.Broker do
 
   """
   def generate_stream(broker, messages, tools \\ nil, config \\ nil) do
-    config = config || %CompletionConfig{}
-    broker = recovery_stream_broker(broker, config)
-    do_generate_stream(broker, messages, tools, config, config.max_tool_iterations)
+    stream_conversation(
+      broker,
+      messages,
+      tools,
+      config || %CompletionConfig{},
+      fn _conversation -> :ok end
+    )
+  end
+
+  @doc false
+  # For ChatSession: calls `record` with the conversation when the turn succeeds.
+  def stream_conversation(broker, messages, tools, config, record) do
+    do_generate_stream(
+      %{
+        broker: recovery_stream_broker(broker, config),
+        messages: messages,
+        tools: tools,
+        config: config,
+        record: record
+      },
+      config.max_tool_iterations
+    )
   end
 
   defp recovery_stream_broker(broker, %{recovery: nil}), do: broker
   defp recovery_stream_broker(broker, _config), do: %{broker | tracer: :null_tracer}
 
-  defp do_generate_stream(broker, messages, tools, config, iterations_remaining) do
+  defp do_generate_stream(turn, iterations_remaining) do
     Stream.resource(
-      fn -> initialize_stream(broker, messages, tools, config, iterations_remaining) end,
-      fn state -> process_stream_element(state, broker, messages, tools, config) end,
+      fn -> initialize_stream(turn, iterations_remaining) end,
+      fn state -> process_stream_element(state, turn) end,
       &cleanup_stream/1
     )
   end
@@ -412,8 +466,9 @@ defmodule Mojentic.LLM.Broker do
          function_exported?(broker.gateway, :complete_stream_events, 3) do
       Tracer.record_llm_call(broker.tracer,
         model: broker.model,
-        messages: messages,
+        messages: traceable(messages),
         temperature: config.temperature,
+        metadata: api_metadata(broker.gateway),
         tools: nil,
         source: __MODULE__,
         correlation_id: broker.correlation_id
@@ -466,7 +521,7 @@ defmodule Mojentic.LLM.Broker do
       usage: evidence[:usage],
       provider_model: evidence[:provider_model],
       finish_reason: evidence[:finish_reason],
-      metadata: evidence[:metadata],
+      metadata: trace_metadata(broker, evidence[:metadata]),
       content: state.content,
       tool_calls: [],
       call_duration_ms: Mojentic.Clock.monotonic_ms() - state.started,
@@ -513,7 +568,7 @@ defmodule Mojentic.LLM.Broker do
     end
   end
 
-  defp cleanup_stream({cont, _, _, _, _}) when is_function(cont) do
+  defp cleanup_stream(%{continuation: cont}) do
     cont.({:halt, nil})
     :ok
   end
@@ -525,59 +580,50 @@ defmodule Mojentic.LLM.Broker do
 
   defp cleanup_stream(_), do: :ok
 
-  defp initialize_stream(broker, messages, tools, config, iterations_remaining) do
+  # `response` accumulates the turn that is streaming now.
+  defp initialize_stream(turn, iterations_remaining) do
+    %{broker: broker, messages: messages, tools: tools, config: config} = turn
     stream = broker.gateway.complete_stream(broker.model, messages, tools, config)
-    cont = stream_to_continuation(stream)
-    {cont, [], "", nil, iterations_remaining}
+
+    %{
+      continuation: stream_to_continuation(stream),
+      response: %GatewayResponse{content: ""},
+      iterations_remaining: iterations_remaining
+    }
   end
 
-  defp process_stream_element(
-         {cont, acc_tool_calls, acc_content, acc_thinking, iterations_remaining},
-         broker,
-         messages,
-         tools,
-         config
-       ) do
+  defp process_stream_element(%{continuation: cont, response: response} = state, turn) do
     case next_element(cont) do
       {:element, {:content, chunk}, next_cont} ->
-        {[chunk],
-         {next_cont, acc_tool_calls, acc_content <> chunk, acc_thinking, iterations_remaining}}
+        response = %{response | content: response.content <> chunk}
+        {[chunk], %{state | continuation: next_cont, response: response}}
 
-      {:element, {kind, _} = event, next_cont} when kind in [:progress, :metrics, :completed] ->
-        {[event], {next_cont, acc_tool_calls, acc_content, acc_thinking, iterations_remaining}}
+      {:element, {:completed, evidence} = event, next_cont} ->
+        response = %{response | native_items: evidence[:native_items]}
+        {[event], %{state | continuation: next_cont, response: response}}
+
+      {:element, {kind, _} = event, next_cont} when kind in [:progress, :metrics] ->
+        {[event], %{state | continuation: next_cont}}
 
       {:element, {:tool_calls, tool_calls}, next_cont} ->
-        {[],
-         {next_cont, acc_tool_calls ++ tool_calls, acc_content, acc_thinking,
-          iterations_remaining}}
+        response = %{response | tool_calls: response.tool_calls ++ tool_calls}
+        {[], %{state | continuation: next_cont, response: response}}
 
       {:element, {:thinking, text}, next_cont} ->
-        thinking = if config.preserve_reasoning, do: (acc_thinking || "") <> text
-
-        {[{:thinking, text}],
-         {next_cont, acc_tool_calls, acc_content, thinking, iterations_remaining}}
+        response = %{response | thinking: (response.thinking || "") <> text}
+        {[{:thinking, text}], %{state | continuation: next_cont, response: response}}
 
       {:element, {:error, reason}, next_cont} ->
-        finish_stream_error(reason, next_cont, config)
+        finish_stream_error(reason, next_cont, turn.config)
 
       :done ->
-        handle_stream_end(
-          broker,
-          messages,
-          acc_tool_calls,
-          {acc_content, acc_thinking},
-          tools,
-          config,
-          iterations_remaining
-        )
+        handle_stream_end(response, turn, state.iterations_remaining)
     end
   end
 
-  defp process_stream_element(:halt, _broker, _messages, _tools, _config) do
-    {:halt, nil}
-  end
+  defp process_stream_element(:halt, _turn), do: {:halt, nil}
 
-  defp process_stream_element({:recursive, cont}, _broker, _messages, _tools, _config) do
+  defp process_stream_element({:recursive, cont}, _turn) do
     case next_element(cont) do
       {:element, chunk, next_cont} ->
         {[chunk], {:recursive, next_cont}}
@@ -593,6 +639,12 @@ defmodule Mojentic.LLM.Broker do
     {[{:error, error}], :halt}
   end
 
+  defp finish_stream_error({kind, _} = reason, next_cont, _config)
+       when kind in [:incomplete_stream, :incomplete_completion] do
+    next_cont.({:halt, nil})
+    {[{:error, reason}], :halt}
+  end
+
   defp finish_stream_error({:stream_error, _, _} = reason, next_cont, _config) do
     next_cont.({:halt, nil})
     {[{:error, reason}], :halt}
@@ -604,7 +656,8 @@ defmodule Mojentic.LLM.Broker do
               reason in [
                 :invalid_reasoning_controls,
                 :invalid_reasoning_profile,
-                :unsupported_openai_reasoning_controls
+                :unsupported_openai_reasoning_controls,
+                :missing_encrypted_reasoning
               ] do
     next_cont.({:halt, nil})
     {[{:error, reason}], :halt}
@@ -615,87 +668,40 @@ defmodule Mojentic.LLM.Broker do
     {:halt, nil}
   end
 
-  defp handle_stream_end(_broker, _messages, [], _acc_content, _tools, _config, _iterations) do
+  defp handle_stream_end(%{tool_calls: []} = response, turn, _iterations) do
+    turn.record.(finished(turn.messages, response, turn.config))
     {:halt, nil}
   end
 
-  defp handle_stream_end(
-         _broker,
-         _messages,
-         _tool_calls,
-         _acc_content,
-         nil,
-         _config,
-         _iterations
-       ) do
+  defp handle_stream_end(response, %{tools: tools} = turn, _iterations) when tools in [nil, []] do
     Logger.warning("LLM requested tool calls but no tools provided")
+    turn.record.(unanswered(turn.messages, response))
     {:halt, nil}
   end
 
-  defp handle_stream_end(
-         _broker,
-         _messages,
-         _tool_calls,
-         _acc_content,
-         [],
-         _config,
-         _iterations
-       ) do
-    Logger.warning("LLM requested tool calls but no tools provided")
-    {:halt, nil}
-  end
-
-  defp handle_stream_end(
-         _broker,
-         _messages,
-         _tool_calls,
-         _acc_content,
-         _tools,
-         _config,
-         iterations_remaining
-       )
+  defp handle_stream_end(_response, _turn, iterations_remaining)
        when is_integer(iterations_remaining) and iterations_remaining <= 0 do
     Logger.error("Max tool iterations exceeded in streaming path")
     {[{:error, :max_tool_iterations_exceeded}], :halt}
   end
 
-  defp handle_stream_end(
-         broker,
-         messages,
-         tool_calls,
-         acc_content,
-         tools,
-         config,
-         iterations_remaining
-       ) do
-    Logger.info("Processing #{length(tool_calls)} tool call(s) in stream")
+  defp handle_stream_end(response, turn, iterations_remaining) do
+    %{broker: broker, messages: messages, tools: tools, config: config} = turn
+    Logger.info("Processing #{length(response.tool_calls)} tool call(s) in stream")
 
-    {content, thinking} = acc_content
-    response = %{build_gateway_response(content, tool_calls) | thinking: thinking}
-    new_messages = messages ++ [build_assistant_message(response, config)]
-
-    final_messages =
-      execute_and_append_tool_results(broker, tool_calls, tools, new_messages, config)
-
-    recursive_stream =
-      do_generate_stream(
+    messages =
+      execute_and_append_tool_results(
         broker,
-        final_messages,
+        response.tool_calls,
         tools,
-        config,
-        next_iteration(iterations_remaining)
+        messages ++ [build_assistant_message(response, config)],
+        config
       )
 
-    recursive_cont = stream_to_continuation(recursive_stream)
-    {[], {:recursive, recursive_cont}}
-  end
+    recursive_stream =
+      do_generate_stream(%{turn | messages: messages}, next_iteration(iterations_remaining))
 
-  defp build_gateway_response(content, tool_calls) do
-    %GatewayResponse{
-      content: content,
-      tool_calls: tool_calls,
-      object: nil
-    }
+    {[], {:recursive, stream_to_continuation(recursive_stream)}}
   end
 
   defp execute_and_append_tool_results(broker, tool_calls, tools, messages, config) do
@@ -721,13 +727,9 @@ defmodule Mojentic.LLM.Broker do
 
   defp handle_tool_calls(broker, messages, response, tools, config, iterations_remaining) do
     case tools do
-      nil ->
+      tools when tools in [nil, []] ->
         Logger.warning("LLM requested tool calls but no tools provided")
-        {:ok, response.content || ""}
-
-      [] ->
-        Logger.warning("LLM requested tool calls but no tools provided")
-        {:ok, response.content || ""}
+        {:ok, response.content || "", unanswered(messages, response)}
 
       _tools when is_integer(iterations_remaining) and iterations_remaining <= 0 ->
         Logger.error("Max tool iterations exceeded")
@@ -818,7 +820,10 @@ defmodule Mojentic.LLM.Broker do
       role: :assistant,
       content: response.content,
       tool_calls: response.tool_calls,
-      reasoning_content: if(config.preserve_reasoning, do: response.thinking)
+      reasoning_content: if(config.preserve_reasoning, do: response.thinking),
+      # Not controlled by preserve_reasoning: without them, the provider loses its
+      # reasoning between tool rounds and does not report it.
+      native_items: response.native_items
     }
   end
 

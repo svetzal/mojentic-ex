@@ -56,9 +56,21 @@ end
 defmodule Mojentic.Tracer.TracerEvents.LLMCallTracerEvent do
   @moduledoc """
   Records when an LLM is called with specific messages.
+
+  `metadata` has the completion API under `:api` when the provider has more than
+  one. Messages never include native items.
   """
 
-  defstruct [:timestamp, :correlation_id, :source, :model, :messages, :temperature, :tools]
+  defstruct [
+    :timestamp,
+    :correlation_id,
+    :source,
+    :model,
+    :messages,
+    :temperature,
+    :tools,
+    metadata: %{}
+  ]
 
   @type t :: %__MODULE__{}
 

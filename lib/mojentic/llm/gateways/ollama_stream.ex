@@ -11,9 +11,8 @@ defmodule Mojentic.LLM.Gateways.OllamaStream do
   alias Mojentic.LLM.Gateways.Ollama
   alias Mojentic.LLM.Gateways.TerminalEventStream
 
-  def events(start), do: TerminalEventStream.events(start, __MODULE__)
+  def events(start), do: TerminalEventStream.events(start, __MODULE__, new())
 
-  @impl TerminalEventStream
   def new, do: %{buffer: "", model: nil, finish_reason: nil, usage: nil, metadata: nil}
 
   @impl TerminalEventStream

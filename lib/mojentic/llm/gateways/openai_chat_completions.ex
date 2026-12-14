@@ -36,6 +36,9 @@ defmodule Mojentic.LLM.Gateways.OpenAIChatCompletions do
   require Logger
 
   @impl Gateway
+  def completion_api, do: "chat_completions"
+
+  @impl Gateway
   def complete(model, messages, tools, config) do
     with :ok <- Reasoning.validate(config, messages, :openai) do
       registry = OpenAIModelRegistry.new()

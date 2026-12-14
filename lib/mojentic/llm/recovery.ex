@@ -78,6 +78,7 @@ defmodule Mojentic.LLM.Recovery do
 
   @max_timer_delay 4_294_967_295
 
+  @declared [:openai_responses, :openai, :ollama, :omlx]
   @defaults [
     max_attempts: 1,
     base_delay: 100,
@@ -98,11 +99,16 @@ defmodule Mojentic.LLM.Recovery do
   oMLX local cancellation and idempotency are `:unknown` because its endpoint
   inventory does not establish those facilities. Local cancellation still works
   in the adapter. Exact-attempt termination remains `:unknown` for all providers.
+  OpenAI has an entry for each API. `:openai_responses` is for
+  `Mojentic.LLM.Gateways.OpenAI`, and `:openai` is for
+  `Mojentic.LLM.Gateways.OpenAIChatCompletions`. Errors from both gateways have
+  `provider: :openai`, so select the entry by gateway.
   Custom compatible hosts need their own verification. Realtime and embeddings
   are outside this declaration.
   """
-  @spec capabilities(:openai | :ollama | :omlx) :: %{atom() => capability_value()}
-  def capabilities(provider) when provider in [:openai, :ollama, :omlx] do
+  @spec capabilities(:openai_responses | :openai | :ollama | :omlx) ::
+          %{atom() => capability_value()}
+  def capabilities(provider) when provider in @declared do
     Capabilities.values(provider)
   end
 
@@ -123,8 +129,9 @@ defmodule Mojentic.LLM.Recovery do
   Inspection dates describe a documentation review, not provider verification.
   No credentials, request data, network calls or model metadata are involved.
   """
-  @spec capability_evidence(:openai | :ollama | :omlx) :: %{atom() => capability_evidence()}
-  def capability_evidence(provider) when provider in [:openai, :ollama, :omlx] do
+  @spec capability_evidence(:openai_responses | :openai | :ollama | :omlx) ::
+          %{atom() => capability_evidence()}
+  def capability_evidence(provider) when provider in @declared do
     Capabilities.evidence(provider)
   end
 

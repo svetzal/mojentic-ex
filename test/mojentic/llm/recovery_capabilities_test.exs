@@ -19,7 +19,7 @@ defmodule Mojentic.LLM.RecoveryCapabilitiesTest do
 
     assert Enum.sort(Enum.map(@contract["cases"], &{&1["provider"], &1["capability"]})) ==
              Enum.sort(
-               for provider <- ~w(openai ollama omlx),
+               for provider <- ~w(openai_responses openai ollama omlx),
                    key <- @keys,
                    do: {provider, Atom.to_string(key)}
              )
@@ -46,7 +46,7 @@ defmodule Mojentic.LLM.RecoveryCapabilitiesTest do
     end
   end
 
-  for provider <- [:openai, :ollama, :omlx] do
+  for provider <- [:openai_responses, :openai, :ollama, :omlx] do
     test "#{provider} retains atom values and unknown exact-attempt termination" do
       assert Recovery.capabilities(unquote(provider)).exact_attempt_termination == :unknown
 

@@ -5,6 +5,10 @@ defmodule Mojentic.LLM.GatewayResponse do
   A response can contain text content, a structured object,
   and/or tool calls that the LLM wants to execute.
 
+  `native_items` holds the provider's own record of the turn when the API needs it
+  back: today, OpenAI's Responses API. Copy it to the assistant message that you
+  add to the conversation. `Mojentic.LLM.Broker` does this in its tool loop.
+
   ## Examples
 
       iex> %GatewayResponse{content: "Hello!"}
@@ -15,7 +19,7 @@ defmodule Mojentic.LLM.GatewayResponse do
 
   """
 
-  alias Mojentic.LLM.ToolCall
+  alias Mojentic.LLM.{NativeItems, ToolCall}
 
   @type t :: %__MODULE__{
           content: String.t() | nil,
@@ -25,7 +29,8 @@ defmodule Mojentic.LLM.GatewayResponse do
           usage: map() | nil,
           model: String.t() | nil,
           finish_reason: String.t() | nil,
-          metadata: map()
+          metadata: map(),
+          native_items: NativeItems.t() | nil
         }
 
   defstruct content: nil,
@@ -35,5 +40,6 @@ defmodule Mojentic.LLM.GatewayResponse do
             usage: nil,
             model: nil,
             finish_reason: nil,
-            metadata: %{}
+            metadata: %{},
+            native_items: nil
 end

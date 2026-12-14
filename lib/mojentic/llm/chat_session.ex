@@ -28,6 +28,22 @@ defmodule Mojentic.LLM.ChatSession do
       # Continue conversation
       {:ok, response, session} = ChatSession.send(session, "Tell me a joke")
 
+  ## Reasoning across turns
+
+  With `Mojentic.LLM.Gateways.OpenAI`, `preserve_reasoning: true` keeps the model's
+  encrypted reasoning for later user turns:
+
+      ChatSession.send(session, "Plan the work", preserve_reasoning: true)
+
+  The session then keeps every message of that turn, the tool calls and tool
+  results included, because the reasoning is tied to everything before it. With
+  `false`, the default, the session keeps only the question and the answer.
+
+  OpenAI discards the reasoning that follows a change in the history. This occurs
+  when the session removes old messages to stay in `max_context`, and when you
+  change the system prompt. The conversation continues, and the response metadata
+  reports the loss under `"input_transformations"`.
+
   ## With Tools
 
       alias Mojentic.LLM.Tools.DateResolver
@@ -176,16 +192,10 @@ defmodule Mojentic.LLM.ChatSession do
     # Extract just the messages (without token lengths) for broker
     messages = Enum.map(session.messages, & &1.message)
 
-    case Broker.generate(session.broker, messages, session.tools, config) do
-      {:ok, response} ->
-        # Ensure all messages from broker response are sized
-        # (broker may have added tool messages)
-        session = ensure_all_messages_are_sized(session)
-
-        # Add assistant response
-        session = insert_message(session, Message.assistant(response))
-
-        {:ok, response, session}
+    case Broker.generate_conversation(session.broker, messages, session.tools, config) do
+      {:ok, response, conversation} ->
+        added = native_turn(conversation, messages, config) || [Message.assistant(response)]
+        {:ok, response, insert_messages(session, added)}
 
       {:error, reason} ->
         {:error, reason}
@@ -267,10 +277,14 @@ defmodule Mojentic.LLM.ChatSession do
 
   defp recovery_stream(session, query, opts) do
     session = insert_message(session, Message.user(query))
-    {:ok, agent} = Agent.start_link(fn -> %{chunks: [], status: :running} end)
+    {:ok, agent} = Agent.start_link(fn -> %{chunks: [], status: :running, turn: nil} end)
     config = session_config(session, opts)
     messages = Enum.map(session.messages, & &1.message)
-    stream = Broker.generate_stream(session.broker, messages, session.tools, config)
+
+    stream =
+      Broker.stream_conversation(session.broker, messages, session.tools, config, fn result ->
+        Agent.update(agent, &%{&1 | turn: native_turn(result, messages, config)})
+      end)
 
     wrapped =
       Stream.resource(
@@ -344,8 +358,9 @@ defmodule Mojentic.LLM.ChatSession do
     case chunks do
       %{status: {:error, error}} -> {:error, error}
       %{status: :running} -> {:error, :stream_not_consumed}
-      %{status: :completed, chunks: chunks} -> finalize_chunks(session, Enum.reverse(chunks))
-      chunks when is_list(chunks) -> finalize_chunks(session, chunks)
+      %{turn: [_ | _] = turn} -> insert_messages(session, turn)
+      %{chunks: chunks} -> insert_message(session, assistant(Enum.reverse(chunks)))
+      chunks when is_list(chunks) -> insert_message(session, assistant(chunks))
     end
   end
 
@@ -399,36 +414,41 @@ defmodule Mojentic.LLM.ChatSession do
     |> CompletionConfig.new()
   end
 
-  defp finalize_chunks(session, chunks) do
-    session = ensure_all_messages_are_sized(session)
-    insert_message(session, Message.assistant(Enum.join(chunks, "")))
+  defp assistant(chunks), do: Message.assistant(Enum.join(chunks))
+
+  # The messages that this turn added, when the caller keeps reasoning and the
+  # provider returned native items. Reasoning is tied to everything before it, so
+  # the final message's items are of no use without the tool calls and results.
+  defp native_turn(conversation, sent, %{preserve_reasoning: true}) do
+    added = Enum.drop(conversation, length(sent))
+    if Enum.any?(added, & &1.native_items), do: added
   end
 
-  defp insert_message(session, message) do
-    # Build sized message
-    sized_message = build_sized_message(session.tokenizer, message)
+  defp native_turn(_conversation, _sent, _config), do: nil
 
-    # Add to messages
-    messages = session.messages ++ [sized_message]
+  defp insert_message(session, message), do: insert_messages(session, [message])
 
-    # Calculate total length
+  defp insert_messages(session, added) do
+    messages = session.messages ++ Enum.map(added, &build_sized_message(session.tokenizer, &1))
     total_length = Enum.reduce(messages, 0, fn msg, acc -> acc + msg.token_length end)
 
     # Trim if needed (keep system prompt at index 0)
-    messages = trim_messages(messages, total_length, session.max_context)
-
-    %{session | messages: messages}
+    %{session | messages: trim_messages(messages, total_length, session.max_context)}
   end
 
   defp build_sized_message(tokenizer, message) do
     # Dispatch through the tokenizer implementation for these text messages.
-    token_length = tokenizer.__struct__.count_tokens(tokenizer, message.content)
-
     %{
       message: message,
-      token_length: token_length
+      token_length: tokenizer.__struct__.count_tokens(tokenizer, visible_text(message))
     }
   end
+
+  # Encrypted reasoning has no length that a local tokenizer can count.
+  defp visible_text(%Message{role: :assistant, tool_calls: [_ | _] = calls} = message),
+    do: Enum.join([message.content | Enum.map(calls, &(&1.name <> Jason.encode!(&1.arguments)))])
+
+  defp visible_text(message), do: message.content || ""
 
   defp trim_messages(messages, total_length, max_context) when total_length <= max_context do
     messages
@@ -442,7 +462,8 @@ defmodule Mojentic.LLM.ChatSession do
 
   defp trim_recursive(messages, total_length, max_context, acc)
        when total_length <= max_context do
-    Enum.reverse(acc) ++ messages
+    # A tool result whose call was removed is an error at the provider.
+    Enum.reverse(acc) ++ Enum.drop_while(messages, &(&1.message.role == :tool))
   end
 
   defp trim_recursive([oldest | rest], total_length, max_context, acc) do
@@ -453,16 +474,5 @@ defmodule Mojentic.LLM.ChatSession do
   defp trim_recursive([], _total_length, _max_context, acc) do
     # All messages removed (shouldn't happen in practice)
     Enum.reverse(acc)
-  end
-
-  defp ensure_all_messages_are_sized(session) do
-    # This is needed because broker.generate() may modify the message list
-    # (e.g., adding tool messages). In Python, this scans the message list
-    # and converts any non-SizedLLMMessage to SizedLLMMessage.
-    #
-    # In our struct-based Elixir implementation, we maintain full control
-    # of the message list and only add messages through insert_message,
-    # so this is a no-op. Including for API compatibility and future-proofing.
-    session
   end
 end

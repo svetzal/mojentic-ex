@@ -83,6 +83,26 @@ defmodule Mojentic.LLM.Gateways.OpenAIMessagesAdapter do
   def adapt_response_format(%{type: :text}), do: %{type: "text"}
   def adapt_response_format(nil), do: nil
 
+  @doc """
+  Converts image references to the URLs that a request sends.
+
+  URLs and data URIs pass through. A local file becomes a data URI. A file that
+  cannot be read is left out, with a warning.
+  """
+  @spec image_urls([String.t()]) :: [String.t()]
+  def image_urls(references) do
+    Enum.flat_map(references, fn reference ->
+      case encode_image(reference) do
+        {:ok, url} ->
+          [url]
+
+        {:error, reason} ->
+          Logger.warning("Failed to encode image #{reference}: #{inspect(reason)}")
+          []
+      end
+    end)
+  end
+
   # Private functions
 
   defp adapt_message(%Message{role: :system, content: content}) do
@@ -101,20 +121,10 @@ defmodule Mojentic.LLM.Gateways.OpenAIMessagesAdapter do
         content_parts
       end
 
-    # Add images
-    content_parts =
-      Enum.reduce(image_paths, content_parts, fn path, acc ->
-        case encode_image(path) do
-          {:ok, data_url} ->
-            [%{type: "image_url", image_url: %{url: data_url}} | acc]
+    images =
+      for url <- image_urls(image_paths), do: %{type: "image_url", image_url: %{url: url}}
 
-          {:error, reason} ->
-            Logger.warning("Failed to encode image #{path}: #{inspect(reason)}")
-            acc
-        end
-      end)
-
-    %{role: "user", content: Enum.reverse(content_parts)}
+    %{role: "user", content: content_parts ++ images}
   end
 
   defp adapt_message(%Message{role: :user, content: content}) do

@@ -2,7 +2,7 @@ defmodule Mojentic.LLM.Gateways.TerminalEventStream do
   @moduledoc false
 
   # Drives one streaming HTTP response through a provider frame parser and
-  # yields `{:content, text}` events followed by exactly one terminal event:
+  # yields `{:content, text}` events, and tool calls if the parser has them, followed by exactly one terminal event:
   # `{:completed, evidence}` or `{:error, reason}`. Nothing follows the terminal
   # event. A suspended continuation owns the single HTTP request; reaching the
   # terminal event or halting enumeration closes it. A non-2xx status is
@@ -11,16 +11,17 @@ defmodule Mojentic.LLM.Gateways.TerminalEventStream do
   # completion is `{:error, {:incomplete_stream, evidence}}`, where evidence is
   # whatever arrived first, or nil when nothing did.
 
-  @type event :: {:content, String.t()} | {:completed, map()} | {:error, term()}
+  @type event ::
+          {:content, String.t()}
+          | {:tool_calls, [Mojentic.LLM.ToolCall.t()]}
+          | {:completed, map()}
+          | {:error, term()}
   @type evidence :: %{
           finish_reason: String.t() | nil,
           usage: map() | nil,
           provider_model: String.t() | nil,
           metadata: map() | nil
         }
-
-  @doc "Returns a fresh parser state."
-  @callback new() :: term()
 
   @doc "Parses one body chunk. Events after a terminal event are discarded."
   @callback parse(state :: term(), chunk :: binary()) :: {[event()], term()}
@@ -31,18 +32,20 @@ defmodule Mojentic.LLM.Gateways.TerminalEventStream do
   """
   @callback finish(state :: term()) :: {[event()], evidence()}
 
-  @spec events((-> {:ok, Enumerable.t()} | {:error, term()}), module()) :: Enumerable.t()
-  def events(start, parser) do
-    Stream.resource(fn -> open(start, parser) end, &next/1, &close/1)
+  @doc "Streams one response through `parser`, starting from its fresh state."
+  @spec events((-> {:ok, Enumerable.t()} | {:error, term()}), module(), term()) ::
+          Enumerable.t()
+  def events(start, parser, parser_state) do
+    Stream.resource(fn -> open(start, parser, parser_state) end, &next/1, &close/1)
   end
 
-  defp open(start, parser) do
+  defp open(start, parser, parser_state) do
     case start.() do
       {:ok, body} ->
         %{
           continuation: &Enumerable.reduce(body, &1, fn item, _ -> {:suspend, item} end),
           parser: parser,
-          parser_state: parser.new(),
+          parser_state: parser_state,
           terminal: false
         }
 

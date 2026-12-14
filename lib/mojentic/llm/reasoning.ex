@@ -51,8 +51,13 @@ defmodule Mojentic.LLM.Reasoning do
 
   defp validate_profile(_), do: {:error, :invalid_reasoning_profile}
 
-  defp validate_provider(config, messages, :openai) do
-    if config.preserve_reasoning or config.reasoning_profile != nil or
+  # Only Responses can carry its reasoning back, in a message's native items.
+  defp validate_provider(%{preserve_reasoning: true}, _messages, :openai),
+    do: {:error, :unsupported_openai_reasoning_controls}
+
+  defp validate_provider(config, messages, provider)
+       when provider in [:openai, :openai_responses] do
+    if config.reasoning_profile != nil or
          config.reasoning_effort == :enabled or
          Enum.any?(messages, &(&1.reasoning_content != nil)) do
       {:error, :unsupported_openai_reasoning_controls}

@@ -15,6 +15,8 @@ test/mojentic/llm/native_response_test.exs
 test/mojentic/llm/no_hook_wire_test.exs
 test/mojentic/llm/offline_transport_test.exs
 test/mojentic/llm/omlx_keepalive_wire_test.exs
+test/mojentic/llm/openai_responses_stream_wire_test.exs
+test/mojentic/llm/openai_responses_wire_test.exs
 test/mojentic/llm/permanent_http_wire_test.exs
 test/mojentic/llm/provider_metadata_wire_test.exs
 test/mojentic/llm/reasoning_wire_test.exs

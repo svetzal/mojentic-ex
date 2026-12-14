@@ -1,10 +1,12 @@
 defmodule Mojentic.LLM.CompletionRequest do
   @moduledoc false
   alias Mojentic.LLM.CompletionError
+  alias Mojentic.LLM.Gateways.OpenAIResponses
 
   @provider_codes ~w(overloaded capacity_exceeded busy bad_request rate_limit_exceeded
                      insufficient_quota invalid_api_key authentication_error invalid_request_error
-                     model_not_found server_error context_length_exceeded)
+                     model_not_found server_error context_length_exceeded validation_error
+                     invalid_prompt)
 
   def run(client, url, body, headers, opts, config, {provider, operation}, parse) do
     case config.recovery do
@@ -276,6 +278,9 @@ defmodule Mojentic.LLM.CompletionRequest do
       {:ok, %{"done_reason" => "length"}} ->
         {:error, {:incomplete_completion, "length"}}
 
+      {:ok, %{"incomplete_details" => %{"reason" => "max_output_tokens"}}} ->
+        {:error, {:incomplete_completion, "length"}}
+
       _ ->
         parse.(response)
     end
@@ -306,7 +311,7 @@ defmodule Mojentic.LLM.CompletionRequest do
         CompletionError,
         Map.merge(ids, %{
           category: category,
-          provider: provider,
+          provider: provider_name(provider),
           operation: operation,
           http_status: status,
           phase: phase,
@@ -324,6 +329,10 @@ defmodule Mojentic.LLM.CompletionRequest do
 
     %{error | history: [CompletionError.safe_metadata(error) |> Map.delete(:history)]}
   end
+
+  # One provider, two wire protocols.
+  defp provider_name(:openai_responses), do: :openai
+  defp provider_name(provider), do: provider
 
   defp classify(_response, :cancelled),
     do: {:cancellation, nil, :unknown, :unknown, :cancelled, false}
@@ -346,7 +355,7 @@ defmodule Mojentic.LLM.CompletionRequest do
 
   defp classify({:ok, %{status_code: 200, body: body}}, _cause) do
     case Jason.decode(body) do
-      {:ok, %{"error" => _error}} ->
+      {:ok, %{"error" => error}} when not is_nil(error) ->
         {:provider_response, 200, :decoding, :yes, :provider_error, false}
 
       _ ->
@@ -411,13 +420,22 @@ defmodule Mojentic.LLM.CompletionRequest do
   end
 
   defp semantic(body) do
-    message =
-      case Jason.decode(body) do
-        {:ok, %{"message" => message}} when is_map(message) -> message
-        {:ok, %{"choices" => [%{"message" => message} | _]}} when is_map(message) -> message
-        _ -> %{}
-      end
+    case Jason.decode(body) do
+      {:ok, %{"object" => "response", "output" => _} = response} ->
+        OpenAIResponses.observed(response)
 
+      {:ok, %{"message" => message}} when is_map(message) ->
+        message_semantic(message)
+
+      {:ok, %{"choices" => [%{"message" => message} | _]}} when is_map(message) ->
+        message_semantic(message)
+
+      _ ->
+        message_semantic(%{})
+    end
+  end
+
+  defp message_semantic(message) do
     calls = Map.get(message, "tool_calls", [])
 
     %{

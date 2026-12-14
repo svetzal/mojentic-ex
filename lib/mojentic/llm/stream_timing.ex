@@ -121,6 +121,14 @@ defmodule Mojentic.LLM.StreamTiming do
     )
   end
 
+  defp frame("data: " <> data, %{provider: :openai_responses} = timing) do
+    case Jason.decode(data) do
+      {:ok, %{"type" => type} = event} -> response_event(type, event["delta"], timing)
+      _ -> :ok
+    end
+  end
+
+  defp frame(_line, %{provider: :openai_responses}), do: :ok
   defp frame("data: " <> data, timing), do: frame(data, timing)
   defp frame("[DONE]", _timing), do: :terminal
 
@@ -135,6 +143,18 @@ defmodule Mojentic.LLM.StreamTiming do
 
       _ ->
         :ok
+    end
+  end
+
+  defp response_event(type, _delta, _timing)
+       when type in ["response.completed", "response.incomplete", "response.failed", "error"],
+       do: :terminal
+
+  defp response_event(type, delta, timing) do
+    case {type, present?(delta)} do
+      {"response.output_text.delta", true} -> record(2, timing)
+      {"response.function_call_arguments.delta", true} -> record(3, timing)
+      _ -> :ok
     end
   end
 

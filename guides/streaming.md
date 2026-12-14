@@ -378,7 +378,8 @@ These declarations do not authorize a resend or change local cancellation.
 Realtime voice, embeddings and model management are outside this table.
 Custom compatible hosts require their own verification.
 
-All references below were inspected **2026-10-16**. Supported means the inspected
+The Responses references were inspected **2026-12-14**, and all others
+**2026-10-16**. Supported means the inspected
 documentation describes the facility for this endpoint. Unsupported means the
 inspected reference describes no such facility. Unknown means documentation is
 absent or ambiguous; it is not a negative provider guarantee. Exact termination
@@ -386,10 +387,23 @@ of one attempt remains unknown even when local cancellation is supported.
 
 | Adapter and default endpoint | Local request cancellation | Remote request cancellation | Request status | Idempotency | Exact-attempt termination |
 | --- | --- | --- | --- | --- | --- |
-| OpenAI `POST https://api.openai.com/v1/chat/completions` | supported [O1] | unsupported [O2] | unsupported [O2] | unsupported [O2] | unknown [O2] |
+| OpenAI Responses (`:openai_responses`) `POST https://api.openai.com/v1/responses` | supported [R1] | unsupported [R2] | unsupported [R3] | unsupported [R4] | unknown [R4] |
+| OpenAI Chat Completions (`:openai`) `POST https://api.openai.com/v1/chat/completions` | supported [O1] | unsupported [O2] | unsupported [O2] | unsupported [O2] | unknown [O2] |
 | Ollama `POST http://localhost:11434/api/chat` | supported [L1] | unsupported [L2] | unsupported [L2] | unsupported [L2] | unknown [L2] |
 | oMLX `POST http://localhost:8000/v1/chat/completions` | unknown [M1] | unsupported [M1] | unsupported [M1] | unknown [M1] | unknown [M1] |
 
+- **R1:** [OpenAI background mode](https://developers.openai.com/api/docs/guides/background)
+  says to close the connection to cancel a synchronous response. The gateway
+  creates only synchronous responses. The guide does not say when inference stops.
+- **R2:** [OpenAI Responses cancel](https://developers.openai.com/api/reference/resources/responses/methods/cancel)
+  accepts only responses created with `background` set to `true`. The gateway
+  never sets it.
+- **R3:** [OpenAI Responses retrieve](https://developers.openai.com/api/reference/resources/responses/methods/retrieve)
+  needs the ID of a stored or background response. The gateway sends
+  `store: false` without `background`, so there is nothing to retrieve.
+- **R4:** [OpenAI Responses create](https://developers.openai.com/api/reference/resources/responses/methods/create)
+  describes no idempotency facility, and nothing that proves the end of one exact
+  attempt.
 - **O1:** [OpenAI Chat Completions streaming events](https://developers.openai.com/api/reference/resources/chat/subresources/completions/streaming-events)
   describes cancelled/interrupted streams and potentially missing final usage.
   This supports local cancellation, without proving remote termination.

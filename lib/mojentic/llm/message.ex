@@ -4,7 +4,12 @@ defmodule Mojentic.LLM.Message do
 
   `reasoning_content` carries native assistant reasoning separately from `content`.
   Ollama serializes it as `thinking`; oMLX uses `reasoning_content`.
-  OpenAI rejects native reasoning history.
+  OpenAI rejects it.
+
+  `native_items` carries the items that OpenAI's Responses API returned for an
+  assistant turn. That API receives them in place of `content` and `tool_calls`,
+  and every other gateway ignores them. Set the field to `nil` when you edit the
+  message. See `Mojentic.LLM.NativeItems`.
 
   Messages can have different roles (system, user, assistant, tool) and
   can contain text content, tool calls, and image references.
@@ -19,7 +24,7 @@ defmodule Mojentic.LLM.Message do
 
   """
 
-  alias Mojentic.LLM.ToolCall
+  alias Mojentic.LLM.{NativeItems, ToolCall}
 
   # Native reasoning is never merged into visible content or tool results.
   @type role :: :system | :user | :assistant | :tool
@@ -29,7 +34,8 @@ defmodule Mojentic.LLM.Message do
           content: String.t() | nil,
           reasoning_content: String.t() | nil,
           tool_calls: [ToolCall.t()] | nil,
-          image_paths: [String.t()] | nil
+          image_paths: [String.t()] | nil,
+          native_items: NativeItems.t() | nil
         }
 
   @enforce_keys [:role]
@@ -38,7 +44,8 @@ defmodule Mojentic.LLM.Message do
     :content,
     :reasoning_content,
     :tool_calls,
-    :image_paths
+    :image_paths,
+    :native_items
   ]
 
   @doc """
@@ -83,7 +90,7 @@ defmodule Mojentic.LLM.Message do
   @doc """
   Adds image references to a message.
 
-  The OpenAI and oMLX gateways accept local file paths, HTTP or HTTPS URLs,
+  Both OpenAI gateways and the oMLX gateway accept local file paths, HTTP or HTTPS URLs,
   and data URIs. URLs and data URIs pass through unchanged; scheme matching
   is case insensitive. Local files are encoded as base64 data URIs.
 

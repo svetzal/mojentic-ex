@@ -120,6 +120,7 @@ defmodule Mojentic.Tracer.TracerSystem do
   - `:messages` - Messages sent to the LLM (required)
   - `:temperature` - Temperature setting (default: 1.0)
   - `:tools` - Available tools (default: nil)
+  - `:metadata` - Facts about the call, such as the completion API (default: %{})
   - `:source` - Source module (default: TracerSystem)
   - `:correlation_id` - Correlation ID for tracing (required)
 
@@ -386,7 +387,8 @@ defmodule Mojentic.Tracer.TracerSystem do
           model: Keyword.fetch!(opts, :model),
           messages: Keyword.fetch!(opts, :messages),
           temperature: Keyword.get(opts, :temperature, 1.0),
-          tools: Keyword.get(opts, :tools)
+          tools: Keyword.get(opts, :tools),
+          metadata: Keyword.get(opts, :metadata, %{})
         }
 
         EventStore.store(state.event_store, event)

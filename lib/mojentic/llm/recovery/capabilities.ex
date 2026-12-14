@@ -49,6 +49,52 @@ defmodule Mojentic.LLM.Recovery.Capabilities do
           "The documentation does not prove termination of one exact wire attempt; local stream closure is insufficient."
       }
     },
+    openai_responses: %{
+      local_request_cancellation: %{
+        value: :supported,
+        endpoint: "POST https://api.openai.com/v1/responses",
+        documentation: "https://developers.openai.com/api/docs/guides/background",
+        inspected_on: "2026-12-14",
+        basis:
+          "The background guide says to close the connection to cancel a synchronous response, which is the only kind the gateway creates. It does not say when inference stops."
+      },
+      remote_request_cancellation: %{
+        value: :unsupported,
+        endpoint: "POST https://api.openai.com/v1/responses",
+        documentation:
+          "https://developers.openai.com/api/reference/resources/responses/methods/cancel",
+        inspected_on: "2026-12-14",
+        basis:
+          "The cancel operation accepts only responses created with background set to true. The gateway never sets it."
+      },
+      request_status: %{
+        value: :unsupported,
+        endpoint: "POST https://api.openai.com/v1/responses",
+        documentation:
+          "https://developers.openai.com/api/reference/resources/responses/methods/retrieve",
+        inspected_on: "2026-12-14",
+        basis:
+          "Retrieval needs the ID of a stored or background response. The gateway sends store: false without background, so a request with an unknown outcome has nothing to retrieve."
+      },
+      idempotency: %{
+        value: :unsupported,
+        endpoint: "POST https://api.openai.com/v1/responses",
+        documentation:
+          "https://developers.openai.com/api/reference/resources/responses/methods/create",
+        inspected_on: "2026-12-14",
+        basis:
+          "The create reference describes no idempotency key or other facility for replaying this POST."
+      },
+      exact_attempt_termination: %{
+        value: :unknown,
+        endpoint: "POST https://api.openai.com/v1/responses",
+        documentation:
+          "https://developers.openai.com/api/reference/resources/responses/methods/create",
+        inspected_on: "2026-12-14",
+        basis:
+          "The documentation does not prove termination of one exact wire attempt. Closing the connection is not that evidence."
+      }
+    },
     ollama: %{
       local_request_cancellation: %{
         value: :supported,

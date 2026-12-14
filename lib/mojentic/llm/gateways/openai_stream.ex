@@ -8,9 +8,8 @@ defmodule Mojentic.LLM.Gateways.OpenAIStream do
 
   alias Mojentic.LLM.Gateways.TerminalEventStream
 
-  def events(start), do: TerminalEventStream.events(start, __MODULE__)
+  def events(start), do: TerminalEventStream.events(start, __MODULE__, new())
 
-  @impl TerminalEventStream
   def new, do: %{buffer: "", finish_reason: nil, model: nil, usage: nil}
 
   @impl TerminalEventStream

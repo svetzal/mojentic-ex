@@ -1,6 +1,8 @@
 defmodule Mojentic.HTTP.ReceivedEvidence do
   @moduledoc false
 
+  alias Mojentic.LLM.Gateways.{OpenAIResponses, OpenAIResponsesStream}
+
   def new(mode),
     do: %{status: nil, headers: [], body: "", mode: mode, cause: nil, complete: false}
 
@@ -14,11 +16,27 @@ defmodule Mojentic.HTTP.ReceivedEvidence do
 
   def complete(evidence), do: %{evidence | complete: true}
 
-  def progress(evidence) do
-    empty = %{content: false, reasoning: false, tool_fragments: 0, completed_tool_calls: 0}
+  def progress(%{mode: {:openai_responses, _mode}} = evidence) do
+    {lines, _rest} = OpenAIResponsesStream.lines("", evidence.body)
 
+    received(evidence, Enum.reduce(lines, empty(), &OpenAIResponsesStream.observe/2))
+  end
+
+  def progress(%{mode: :ordinary} = evidence) do
+    case Jason.decode(evidence.body) do
+      {:ok, %{"object" => "response", "output" => _} = response} ->
+        received(evidence, OpenAIResponses.observed(response))
+
+      _ ->
+        message_progress(evidence)
+    end
+  end
+
+  def progress(evidence), do: message_progress(evidence)
+
+  defp message_progress(evidence) do
     {observed, _tools} =
-      Enum.reduce(messages(evidence), {empty, %{}}, fn {message, terminal}, {observed, tools} ->
+      Enum.reduce(messages(evidence), {empty(), %{}}, fn {message, terminal}, {observed, tools} ->
         calls = Map.get(message, "tool_calls", [])
         calls = if is_list(calls), do: calls, else: []
 
@@ -38,13 +56,19 @@ defmodule Mojentic.HTTP.ReceivedEvidence do
         {observed, tools}
       end)
 
+    received(evidence, observed)
+  end
+
+  defp received(evidence, observed) do
     %{
       headers_received: evidence.status != nil,
       raw_bytes: byte_size(evidence.body),
       observed: observed,
-      delivered: empty
+      delivered: empty()
     }
   end
+
+  defp empty, do: %{content: false, reasoning: false, tool_fragments: 0, completed_tool_calls: 0}
 
   defp stream_fragments(:ordinary, _message, _calls), do: 0
 

@@ -43,6 +43,30 @@ generated across applicable OpenAI, Ollama and oMLX APIs, Broker and ChatSession
 | Interrupted realtime output | `../realtime/session_test.exs`: `interrupted turn with :drop policy discards tool outputs` | Interrupted r2/c3 → receipt of the matching successful batch, then public Session call completion before asserting absent correlated subscriber submission and transport output. Delayed-batch submit_completed_only negative control exposes c3 greeting output. |
 | Parts 4–5 applicability | Fidelity and registry cases above | Elixir has no Kotlin targets, Python Anthropic adapter or Rust cast; zero-temperature semantics are applicable and asserted. |
 
+## OpenAI Responses API
+
+These cases assert the rules of the monorepo's `OPENAI-RESPONSES.md`. The captured
+exchanges in `test/fixtures/openai_responses/` are unchanged copies. Refusal, failed
+and incomplete tool-call responses have no capture: `test/support/openai_responses_fixtures.ex`
+builds them, and their names start with `constructed_`. O is
+`openai_responses_wire_test.exs`. S is `openai_responses_stream_wire_test.exs`.
+
+| Binding decision | Named executable assertion | Inputs → expected public result |
+| --- | --- | --- |
+| The module selects the API, and a failure is never sent to the other one | O: `the default gateway sends to /responses under the configured base URL`; `Chat Completions, when selected, sends its own body to /chat/completions`; `HTTP <status> is the result, and the request is not sent to the other API` | Either module → its own path and exact body; HTTP 400/404 → that error after one request. |
+| Each control is sent as the caller set it | O: `<config> adds <keys>`; `every control is sent for a model that the library does not know`; `<effort> fails on both APIs before any request` | Each row of section 2 → the exact body with `store: false`; unknown model → the same body; `enabled` → error, no request. |
+| `strict` is always present | O: `the tool descriptor is flat and has strict false`; `a descriptor's own strict value is sent`; `returns the object, and sends the schema with strict false` | Tool or schema without `strict` → `false`; `true` in the descriptor → `true`. |
+| A tool loop loses no item | O: `sends every captured item back unchanged and in order, and runs each tool once`; `the request comparison detects each item that is lost, moved or changed`; S: `the broker with <config> sends the captured requests` | Three captured rounds → three captured inputs, each tool once; any removed, moved or changed item → the comparison fails. |
+| Items are opaque | O: `unknown output items come back unchanged in the next request`; `native items replace content and tool calls, unknown types and fields included` | Unknown item types and fields → the same items in the next request. |
+| Silent loss of reasoning fails before dispatch | O: `retained reasoning whose encrypted_content is <state> fails before any request` | Absent, null or empty value → `:missing_encrypted_reasoning`, no request. |
+| Reasoning that the API removed is reported | O: `removed reasoning is reported in metadata and a warning, without a retry` | Captured `prefix_mismatch` → metadata and a warning, success, one request. |
+| Native items cross user turns only on request | O: `keeps the whole turn with its native items when preserve_reasoning is true`; `keeps only the question and the answer by default`; `streaming keeps the same history in both cases` | Option true → the complete turn in the next request; false → question and answer. |
+| Other gateways ignore native items | O: `<gateway> uses content and tool calls and sends none of them` | A conversation with native items → content and calls only. |
+| An unfinished response never runs a tool | O: `an incomplete response that contains a function call runs no tool`; S: `the broker with <config> yields the failure and runs no tool` | Incomplete, cut or failed → typed failure, no execution. |
+| Only a terminal event completes a stream | S: `<mode> with <config> is incomplete_stream before the terminal event`; `legacy with <config> gives one call and the complete native items` | Cut stream → `incomplete_stream`; native items come from the terminal event. |
+| Recovery, timing and tracing | O: `a retry sends an identical body, native items included`; `trace events name the API and contain no native items`; S: `<mode> never sends a request again after text or a tool fragment`; `with <config> starts at the first nonempty <kind> delta` | Transient failure → equal bytes; semantic output → no resend; reasoning and empty deltas do not start the clock. |
+| Native items are private | O: `default formatting, logs and errors omit native items`; S: `failures and logs omit native items` | Sentinel values → absent from errors, logs and `inspect/2`. |
+
 The transcript format is a convenience rendering of adapter-observed method,
 path, prepared headers and body. Generated HTTP framing headers and TCP state
 are outside this library contract. Timeout causes are injected at the transport

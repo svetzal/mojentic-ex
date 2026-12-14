@@ -184,4 +184,11 @@ defmodule Mojentic.LLM.Gateway do
   @callback complete_stream_events(String.t(), [Message.t()], CompletionConfig.t()) ::
               Enumerable.t()
   @optional_callbacks complete_stream_events: 3
+
+  @doc """
+  Names the completion API that a gateway uses, for a provider that has more than
+  one. Optional. The broker records it in trace metadata under `:api`.
+  """
+  @callback completion_api() :: String.t()
+  @optional_callbacks completion_api: 0
 end

@@ -2,7 +2,7 @@ defmodule Mojentic.LLM.StreamRecovery do
   @moduledoc false
 
   alias Mojentic.LLM.{CompletionError, CompletionRequest, Recovery, StreamTiming, ToolCall}
-  alias Mojentic.LLM.Gateways.{Ollama, OllamaStream, OpenAIStream}
+  alias Mojentic.LLM.Gateways.{Ollama, OllamaStream, OpenAIResponsesStream, OpenAIStream}
 
   # One local worker owns every HTTP continuation for this logical request.
   # Demand is acknowledged before another semantic event can be delivered.
@@ -24,6 +24,7 @@ defmodule Mojentic.LLM.StreamRecovery do
     ref = make_ref()
     cancel = Keyword.get(recovery, :cancel_ref, make_ref())
     recovery = Keyword.put(recovery, :cancel_ref, cancel)
+    {{parser, parser_state}, opts} = Keyword.pop_lazy(opts, :parser, fn -> parser(provider) end)
 
     opts =
       Keyword.merge(opts,
@@ -49,8 +50,8 @@ defmodule Mojentic.LLM.StreamRecovery do
               recovery: recovery,
               provider: provider,
               mode: mode,
-              parser: parser(provider),
-              parser_state: parser(provider).new(),
+              parser: parser,
+              parser_state: parser_state,
               evidence: %{},
               buffer: "",
               tools: %{},
@@ -157,8 +158,8 @@ defmodule Mojentic.LLM.StreamRecovery do
 
   defp operation(:events), do: :complete_stream_events
   defp operation(:legacy), do: :complete_stream
-  defp parser(:ollama), do: OllamaStream
-  defp parser(_), do: OpenAIStream
+  defp parser(:ollama), do: {OllamaStream, OllamaStream.new()}
+  defp parser(_), do: {OpenAIStream, OpenAIStream.new()}
 
   defp next(%{done: true} = state), do: {:halt, state}
 
@@ -449,6 +450,14 @@ defmodule Mojentic.LLM.StreamRecovery do
     parse_compatible_frames(filtered, frames, state)
   end
 
+  # Both Responses modes share one parser, which ignores unknown events. The
+  # frames here are the same lines, read first so that output observed before a
+  # parser failure survives it.
+  defp parse_frames(chunk, lines, %{provider: :openai_responses} = state) do
+    observed = Enum.reduce(lines, state.progress.observed, &OpenAIResponsesStream.observe/2)
+    parse_chunk(chunk, %{state | progress: %{state.progress | observed: observed}})
+  end
+
   defp parse_frames(chunk, frames, state), do: parse_compatible_frames(chunk, frames, state)
 
   defp parse_compatible_frames(chunk, frames, %{mode: :events} = state) do
@@ -569,6 +578,11 @@ defmodule Mojentic.LLM.StreamRecovery do
     {decode_frames(lines), state}
   end
 
+  defp frames(chunk, %{provider: :openai_responses} = state) do
+    {lines, buffer} = OpenAIResponsesStream.lines(state.buffer, chunk)
+    {lines, %{state | buffer: buffer}}
+  end
+
   defp frames(chunk, state) do
     {lines, [buffer]} = String.split(state.buffer <> chunk, "\n") |> Enum.split(-1)
     {decode_frames(lines), %{state | buffer: buffer}}
@@ -622,14 +636,7 @@ defmodule Mojentic.LLM.StreamRecovery do
     %{state | progress: %{state.progress | observed: observed}}
   end
 
-  defp parse(chunk, _frames, %{mode: :events} = state) do
-    send(state.tracker, {:stream_progress, self(), snapshot(state)})
-
-    safely(state, fn ->
-      {events, parser_state} = state.parser.parse(state.parser_state, chunk)
-      {:ok, events, %{state | parser_state: parser_state}}
-    end)
-  end
+  defp parse(chunk, _frames, %{mode: :events} = state), do: parse_chunk(chunk, state)
 
   # Observe and assemble each legacy frame before advancing, retaining completed
   # calls if a later observation fails without delivering any events from the chunk.
@@ -644,6 +651,15 @@ defmodule Mojentic.LLM.StreamRecovery do
       else
         error -> {:halt, error}
       end
+    end)
+  end
+
+  defp parse_chunk(chunk, state) do
+    send(state.tracker, {:stream_progress, self(), snapshot(state)})
+
+    safely(state, fn ->
+      {events, parser_state} = state.parser.parse(state.parser_state, chunk)
+      {:ok, events, %{state | parser_state: parser_state}}
     end)
   end
 
