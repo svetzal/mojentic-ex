@@ -14,9 +14,10 @@ Before running these examples, ensure you have:
    ollama pull qwen2.5:3b
    ```
 
-### OpenAI API key (realtime example only)
+### OpenAI API key (two examples)
 
-The `realtime.exs` example connects to the OpenAI Realtime API. Set your key before running it:
+The `openai_responses_tools.exs` and `realtime.exs` examples call the OpenAI API.
+They use tokens. Set your key before you run them:
 
 ```bash
 export OPENAI_API_KEY="sk-..."
@@ -52,6 +53,20 @@ mix run examples/list_models.exs
 Demonstrates:
 - Querying available models
 - Error handling for gateway connection issues
+
+#### `openai_responses_tools.exs`
+Run a tool call in two rounds on the OpenAI Responses API, first with an ordinary
+call and then with a stream. Give the model as the argument.
+
+```bash
+export OPENAI_API_KEY="sk-..."
+mix run examples/openai_responses_tools.exs gpt-6.2-sol
+```
+
+Demonstrates:
+- Tools with a model that accepts them only on the Responses API
+- Sending the model's reasoning back between tool rounds
+- Reading token usage from a trace and from a stream
 
 #### `omlx.exs`
 Run one chat turn against a local [oMLX](https://github.com/jundot/omlx) server
