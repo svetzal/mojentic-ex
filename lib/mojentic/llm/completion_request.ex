@@ -5,8 +5,7 @@ defmodule Mojentic.LLM.CompletionRequest do
 
   @provider_codes ~w(overloaded capacity_exceeded busy bad_request rate_limit_exceeded
                      insufficient_quota invalid_api_key authentication_error invalid_request_error
-                     model_not_found server_error context_length_exceeded validation_error
-                     invalid_prompt)
+                     model_not_found server_error context_length_exceeded)
 
   def run(client, url, body, headers, opts, config, {provider, operation}, parse) do
     case config.recovery do

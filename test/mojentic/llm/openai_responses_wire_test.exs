@@ -648,12 +648,12 @@ defmodule Mojentic.LLM.OpenAIResponsesWireTest do
       assert raw_body(first) =~ "encrypted-placeholder-01"
     end
 
-    test "with recovery, a provider's rejection is a safe error with its code" do
+    test "with recovery, a provider's rejection is a safe error without an unlisted code" do
       {{:error, error}, server} =
         complete(http(response("error_orphan_tool_output"), 400), @hello, nil, recovery: [])
 
       assert %CompletionError{category: :http, http_status: 400, provider: :openai} = error
-      assert error.provider_code == "validation_error"
+      assert error.provider_code == nil
       assert path(hd(requests(server))) == "/v1/responses"
     end
 
