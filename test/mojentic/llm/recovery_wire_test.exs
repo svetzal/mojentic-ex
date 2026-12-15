@@ -2040,10 +2040,15 @@ defmodule Mojentic.LLM.RecoveryWireTest do
 
           clock = fn ->
             if self() != caller do
-              send(owner, {:initial_guard, self()})
+              send(owner, {:initial_guard, caller, self()})
 
               receive do
-                :release_guard -> :ok
+                {:monitor_guard, ref} ->
+                  send(owner, {:guard_monitored, ref, self()})
+
+                  receive do
+                    :release_guard -> :ok
+                  end
               end
             end
 
@@ -2064,8 +2069,14 @@ defmodule Mojentic.LLM.RecoveryWireTest do
           invoke(@gateway, @operation, config)
         end)
 
-      assert_receive {:initial_guard, worker}, 2000
+      assert_receive {:initial_guard, caller, worker}, 2000
+      assert caller == task.pid
+      refute worker == caller
       monitor = Process.monitor(worker)
+      handshake = make_ref()
+      send(worker, {:monitor_guard, handshake})
+      assert_receive {:guard_monitored, ^handshake, ^worker}
+      refute_received {:DOWN, ^monitor, :process, ^worker, _}
       send(task.pid, {:cancel, cancel})
       assert {:error, error} = Task.await(task, 2000)
       assert_receive {:DOWN, ^monitor, :process, ^worker, :killed}

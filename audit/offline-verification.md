@@ -152,8 +152,8 @@ repository or running-service boundary changed.
 | Executable manifest | SHA-256 |
 | --- | --- |
 | `test/contracts/context_window_v1.manifest.sha256` | `93e3ff51c1d83c65247620df499fb26372fca59c6f8cdeff3a3d0b00314916fb` |
-| `test/contracts/readiness_v1.manifest.sha256` | `3568952cb57fb61b57240b31aafb3315cac8074b73298856bbb0f60372c6bae5` |
-| `test/contracts/stream_first_token_v1.manifest.sha256` | `45f4bf45ba62f2d80bc97077bb8041a6c7152a51131d7d6ddf19e9796bbfe417` |
+| `test/contracts/readiness_v1.manifest.sha256` | `8cf4b5cd8ced4172e74ea83782a6479f9fe594ac376930cde5e3e077c8e0f59c` |
+| `test/contracts/stream_first_token_v1.manifest.sha256` | `67676a0c8f47dbaaa270614a5157637654feec7e008e45aa0408f5b6e0c5150b` |
 
 ## Final local verification
 
