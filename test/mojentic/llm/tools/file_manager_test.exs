@@ -84,6 +84,214 @@ defmodule Mojentic.LLM.Tools.FileManagerTest do
     end
   end
 
+  describe "file names that leave the directory" do
+    setup %{base_path: base_path} do
+      outside = base_path <> "_outside"
+      File.mkdir_p!(outside)
+      File.write!(Path.join(outside, "secret.txt"), "private content")
+      File.mkdir_p!(Path.join(base_path, "sub"))
+      File.write!(Path.join(base_path, "root.txt"), "root content")
+      on_exit(fn -> File.rm_rf!(outside) end)
+
+      %{outside: outside, escape: "../#{Path.basename(outside)}/secret.txt"}
+    end
+
+    test "are refused by read, write and find_lines_matching", %{
+      fs: fs,
+      outside: outside,
+      escape: escape
+    } do
+      assert {:error, read} = FilesystemGateway.read(fs, ".", escape)
+      assert {:error, lines} = FilesystemGateway.find_lines_matching(fs, ".", escape, "private")
+      assert {:error, write} = FilesystemGateway.write(fs, ".", escape, "changed")
+      assert {:error, _} = FilesystemGateway.write(fs, "sub", "../" <> escape, "changed")
+
+      for message <- [read, lines, write] do
+        assert String.contains?(message, "attempts to escape the sandbox")
+      end
+
+      assert File.read!(Path.join(outside, "secret.txt")) == "private content"
+    end
+
+    test "do not reach an absolute path", %{fs: fs, outside: outside} do
+      secret = Path.join(outside, "secret.txt")
+
+      assert {:error, _} = FilesystemGateway.read(fs, ".", secret)
+      assert {:error, _} = FilesystemGateway.write(fs, ".", secret, "changed")
+      assert {:error, _} = FilesystemGateway.find_lines_matching(fs, ".", secret, ".")
+      assert File.read!(secret) == "private content"
+    end
+
+    test "work with a folder that stays in the sandbox", %{fs: fs} do
+      assert :ok = FilesystemGateway.write(fs, ".", "sub/new.txt", "new")
+      assert {:ok, "new"} = FilesystemGateway.read(fs, "sub", "../sub/new.txt")
+      assert {:ok, "root content"} = FilesystemGateway.read(fs, "sub", "../root.txt")
+
+      assert {:ok, [%{line_number: 1}]} =
+               FilesystemGateway.find_lines_matching(fs, "", "sub/new.txt", "new")
+    end
+  end
+
+  describe "symbolic links" do
+    setup %{base_path: base_path} do
+      outside = base_path <> "_outside"
+      File.mkdir_p!(Path.join(outside, "deep"))
+      File.write!(Path.join(outside, "secret.txt"), "private content")
+      File.write!(Path.join(outside, "deep/secret.txt"), "private content")
+      File.mkdir_p!(Path.join(base_path, "sub"))
+      File.write!(Path.join(base_path, "sub/inside.txt"), "public content")
+      on_exit(fn -> File.rm_rf!(outside) end)
+
+      link = fn target, name -> File.ln_s!(target, Path.join(base_path, name)) end
+      %{outside: outside, link: link}
+    end
+
+    test "that lead outside are refused by every tool", %{fs: fs, outside: outside, link: link} do
+      link.(outside, "dir_link")
+      link.(Path.join(outside, "secret.txt"), "file_link")
+      link.("dir_link", "link_to_link")
+
+      calls =
+        for file <- ["dir_link/secret.txt", "file_link", "link_to_link/secret.txt"],
+            {tool, args} <- [
+              {ReadFileTool, %{}},
+              {WriteFileTool, %{"content" => "changed"}},
+              {FindLinesMatchingTool, %{"pattern" => "private"}}
+            ],
+            do: {tool, Map.put(args, "path", file)}
+
+      directory_calls =
+        for directory <- ["dir_link", "link_to_link/deep"],
+            {tool, args} <- [
+              {ListFilesTool, %{}},
+              {ListAllFilesTool, %{}},
+              {FindFilesByGlobTool, %{"pattern" => "**"}},
+              {FindFilesContainingTool, %{"pattern" => "private"}}
+            ],
+            do: {tool, Map.put(args, "path", directory)}
+
+      create = [{CreateDirectoryTool, %{"path" => "dir_link/new/folder"}}]
+
+      for {tool, args} <- calls ++ directory_calls ++ create do
+        assert {:error, message} = tool.run(tool.new(fs), args)
+        assert String.contains?(message, "attempts to escape the sandbox")
+      end
+
+      assert File.read!(Path.join(outside, "secret.txt")) == "private content"
+      refute File.exists?(Path.join(outside, "new"))
+    end
+
+    test "that lead to a missing outside place do not create it", %{
+      fs: fs,
+      outside: outside,
+      link: link
+    } do
+      link.(Path.join(outside, "new.txt"), "dangling")
+      link.("sub/../../#{Path.basename(outside)}/new.txt", "relative_dangling")
+
+      assert {:error, _} = FilesystemGateway.write(fs, ".", "dangling", "x")
+      assert {:error, _} = FilesystemGateway.write(fs, ".", "relative_dangling", "x")
+      tool = CreateDirectoryTool.new(fs)
+      assert {:error, _} = CreateDirectoryTool.run(tool, %{"path" => "dangling/a"})
+      refute File.exists?(Path.join(outside, "new.txt"))
+    end
+
+    test "are followed when the target name is not valid Unicode", %{
+      fs: fs,
+      outside: outside,
+      base_path: base_path
+    } do
+      # File.read_link/1 reports such a link as a normal file.
+      raw_target = outside <> "/" <> <<0xFF>>
+
+      if :file.make_symlink(raw_target, Path.join(base_path, "raw")) == :ok do
+        assert {:error, message} = FilesystemGateway.write(fs, ".", "raw", "x")
+        assert String.contains?(message, "attempts to escape the sandbox")
+      end
+    end
+
+    test "that stay inside work", %{fs: fs, base_path: base_path, link: link} do
+      link.("sub", "sub_link")
+      link.(Path.join(base_path, "sub/inside.txt"), "file_link")
+      link.("sub/created.txt", "new_link")
+
+      assert {:ok, "public content"} = FilesystemGateway.read(fs, "sub_link", "inside.txt")
+      assert {:ok, "public content"} = FilesystemGateway.read(fs, ".", "file_link")
+      assert {:ok, ["sub_link/inside.txt"]} = FilesystemGateway.ls(fs, "sub_link")
+      assert {:ok, [_]} = FilesystemGateway.find_lines_matching(fs, ".", "file_link", "public")
+      assert :ok = FilesystemGateway.write(fs, ".", "new_link", "created")
+      assert File.read!(Path.join(base_path, "sub/created.txt")) == "created"
+
+      assert {:ok, ["sub_link/created.txt", "sub_link/inside.txt"]} =
+               FilesystemGateway.find_files_by_glob(fs, ".", "sub_link/*.txt")
+    end
+
+    test "that form a cycle give an error", %{fs: fs, link: link} do
+      link.("loop_b", "loop_a")
+      link.("loop_a", "loop_b")
+
+      assert {:error, message} = FilesystemGateway.read(fs, ".", "loop_a")
+      assert String.contains?(message, "cannot be resolved")
+      assert {:error, _} = FilesystemGateway.write(fs, ".", "loop_a", "x")
+    end
+
+    test "are skipped by the recursive searches if they lead outside or nowhere", %{
+      fs: fs,
+      outside: outside,
+      link: link
+    } do
+      link.(outside, "dir_link")
+      link.(Path.join(outside, "secret.txt"), "sub/file_link.txt")
+      link.("missing.txt", "dangling.txt")
+      link.("loop.txt", "loop.txt")
+
+      assert {:ok, ["sub/inside.txt"]} = FilesystemGateway.list_all_files(fs, ".")
+      assert {:ok, ["sub/inside.txt"]} = FilesystemGateway.find_files_containing(fs, ".", "c")
+      assert {:ok, ["sub/inside.txt"]} = FilesystemGateway.find_files_by_glob(fs, ".", "**/*.txt")
+
+      assert {:ok, ["sub", "sub/inside.txt"]} =
+               FilesystemGateway.find_files_by_glob(fs, ".", "**")
+
+      assert {:ok, ["sub"]} = FilesystemGateway.find_files_by_glob(fs, ".", "*")
+      assert {:ok, []} = FilesystemGateway.find_files_by_glob(fs, ".", "dir_link/*")
+      assert {:ok, []} = FilesystemGateway.find_files_by_glob(fs, ".", "dir_link")
+
+      # A plain listing shows the names of links, but the targets stay closed.
+      assert {:ok, names} = FilesystemGateway.ls(fs, ".")
+      assert Enum.sort(names) == ["dangling.txt", "dir_link", "loop.txt", "sub"]
+    end
+
+    test "do not make a recursive search visit a directory twice", %{fs: fs, link: link} do
+      link.(".", "self")
+      link.("..", "sub/up")
+      link.("sub", "a_sub_link")
+
+      assert {:ok, ["sub/inside.txt"]} = FilesystemGateway.list_all_files(fs, ".")
+
+      assert {:ok, ["sub/inside.txt"]} =
+               FilesystemGateway.find_files_containing(fs, ".", "public")
+
+      deep = String.duplicate("*/", 40) <> "*.txt"
+
+      for pattern <- ["**/*.txt", "*/*.txt", "**/**/*.txt"] do
+        assert {:ok, ["sub/inside.txt"]} = FilesystemGateway.find_files_by_glob(fs, ".", pattern)
+      end
+
+      assert {:ok, [_]} = FilesystemGateway.find_files_by_glob(fs, ".", deep)
+    end
+
+    test "in the base path itself work", %{base_path: base_path, link: link} do
+      link.("sub", "base_link")
+      {:ok, fs} = FilesystemGateway.new(Path.join(base_path, "base_link"))
+
+      assert {:ok, "public content"} = FilesystemGateway.read(fs, ".", "inside.txt")
+      assert {:ok, ["inside.txt"]} = FilesystemGateway.list_all_files(fs, ".")
+      assert {:ok, ["inside.txt"]} = FilesystemGateway.find_files_by_glob(fs, ".", "*")
+      assert :ok = FilesystemGateway.write(fs, ".", "new.txt", "new")
+      assert {:error, _} = FilesystemGateway.write(fs, ".", "../new.txt", "new")
+    end
+  end
+
   describe "FilesystemGateway.new/1" do
     test "creates gateway with valid directory path", %{base_path: base_path} do
       assert {:ok, %FilesystemGateway{base_path: path}} = FilesystemGateway.new(base_path)
@@ -204,6 +412,103 @@ defmodule Mojentic.LLM.Tools.FileManagerTest do
 
       assert {:ok, files} = FilesystemGateway.find_files_by_glob(fs, ".", "**/*.txt")
       assert length(files) == 2
+    end
+  end
+
+  describe "glob patterns" do
+    setup %{base_path: base_path} do
+      outside = base_path <> "_outside"
+      File.mkdir_p!(outside)
+      File.write!(Path.join(outside, "secret.txt"), "private content")
+      on_exit(fn -> File.rm_rf!(outside) end)
+
+      for file <- [
+            "a.txt",
+            "lib/b.ex",
+            "lib/deep/c.ex",
+            ".hidden/d.ex",
+            "lib/.dot.ex",
+            "[x]/e.ex"
+          ] do
+        path = Path.join(base_path, file)
+        File.mkdir_p!(Path.dirname(path))
+        File.write!(path, "content")
+      end
+
+      %{outside_name: Path.basename(outside), outside: outside}
+    end
+
+    test "never list anything outside the sandbox", %{
+      fs: fs,
+      outside: outside,
+      outside_name: outside_name
+    } do
+      for pattern <- [
+            "../*",
+            "../#{outside_name}/*",
+            "\\.\\./#{outside_name}/*",
+            "lib/../../#{outside_name}/*",
+            "*/../../#{outside_name}/secret.txt",
+            "**/../../#{outside_name}/*",
+            "../#{outside_name}/secret.txt",
+            Path.join(outside, "*"),
+            Path.join(outside, "secret.txt")
+          ] do
+        assert {pattern, FilesystemGateway.find_files_by_glob(fs, ".", pattern)} ==
+                 {pattern, {:ok, []}}
+      end
+    end
+
+    test "keep the meaning of Path.wildcard/1", %{fs: fs, base_path: base_path} do
+      for pattern <- [
+            "*",
+            "**",
+            "**/*",
+            "**/*.ex",
+            "**/**/*.ex",
+            "lib/**/*.{ex,exs}",
+            "lib/*",
+            "lib/deep/c.ex",
+            "lib",
+            "*/deep",
+            ".hidden/*",
+            ".hidden/d.ex",
+            "lib/.*",
+            "*/.dot.ex",
+            "[a-z].txt",
+            "?.t?t",
+            "missing/*",
+            "a.txt/*",
+            "/lib/*/",
+            "\\[x\\]/*"
+          ] do
+        expected =
+          base_path
+          |> Path.join(pattern)
+          |> Path.wildcard()
+          |> Enum.map(&Path.relative_to(&1, base_path))
+
+        assert {pattern, FilesystemGateway.find_files_by_glob(fs, ".", pattern)} ==
+                 {pattern, {:ok, expected}}
+      end
+    end
+
+    test "can use a parent folder that stays inside", %{fs: fs} do
+      assert {:ok, ["a.txt"]} = FilesystemGateway.find_files_by_glob(fs, "lib", "../*.txt")
+      assert {:ok, ["a.txt"]} = FilesystemGateway.find_files_by_glob(fs, ".", "*/../*.txt")
+    end
+
+    test "search a folder whose name has glob characters", %{fs: fs} do
+      assert {:ok, ["[x]/e.ex"]} = FilesystemGateway.find_files_by_glob(fs, "[x]", "*")
+    end
+
+    test "that are not valid give an error the model can read", %{fs: fs} do
+      tool = FindFilesByGlobTool.new(fs)
+
+      assert {:error, message} =
+               FindFilesByGlobTool.run(tool, %{"path" => ".", "pattern" => "*.{ex"})
+
+      assert String.contains?(message, "Invalid glob pattern")
     end
   end
 

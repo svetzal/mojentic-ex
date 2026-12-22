@@ -2,9 +2,19 @@ defmodule Mojentic.LLM.Tools.FilesystemGateway do
   @moduledoc """
   A gateway for interacting with the filesystem within a sandboxed base path.
 
-  This module provides safe filesystem operations that are restricted to a
-  specific base directory, preventing path traversal attacks.
+  Every path is checked twice: as written, and after its symbolic links are followed. A
+  path that leaves the base path in either form is refused. Links that stay inside work.
+  The recursive functions skip links that lead outside, lead nowhere or form a cycle, and
+  visit each directory once.
+
+  Limits: the check and the use of a path are separate steps. Another process that can
+  change the sandbox can replace a file or directory with a link between them. A hard link
+  to an outside file looks like any other file. Where untrusted processes share the
+  directory, use the isolation of the operating system too.
   """
+
+  alias Mojentic.LLM.Tools.Glob
+  alias Mojentic.LLM.Tools.Sandbox
 
   defstruct [:base_path]
 
@@ -24,17 +34,26 @@ defmodule Mojentic.LLM.Tools.FilesystemGateway do
   end
 
   @doc """
-  Resolves a path relative to the base path and ensures it stays within the sandbox.
+  Resolves a path relative to the base path and ensures it stays within the sandbox, also
+  after its symbolic links are followed. The path does not have to exist.
+
+  Returns the absolute path as written, with its links not replaced.
   """
   @spec resolve_path(t(), String.t()) :: {:ok, String.t()} | {:error, String.t()}
   def resolve_path(%__MODULE__{base_path: base_path}, path) do
-    resolved = Path.join(base_path, path) |> Path.expand()
-    normalized_base = Path.expand(base_path)
+    resolved = base_path |> Path.join(path) |> Path.expand()
 
-    if List.starts_with?(Path.split(resolved), Path.split(normalized_base)) do
-      {:ok, resolved}
-    else
-      {:error, "Path #{path} attempts to escape the sandbox"}
+    case Sandbox.locate(Path.expand(base_path), resolved) do
+      {:ok, _real_path} -> {:ok, resolved}
+      {:error, :outside} -> {:error, "Path #{path} attempts to escape the sandbox"}
+      {:error, reason} -> {:error, "Path #{path} cannot be resolved: #{inspect(reason)}"}
+    end
+  end
+
+  # The directory and the file must both stay in the sandbox.
+  defp resolve_file(fs, path, file_name) do
+    with {:ok, _directory} <- resolve_path(fs, path) do
+      resolve_path(fs, Path.join(path, file_name))
     end
   end
 
@@ -68,46 +87,70 @@ defmodule Mojentic.LLM.Tools.FilesystemGateway do
   @spec list_all_files(t(), String.t()) :: {:ok, list(String.t())} | {:error, String.t()}
   def list_all_files(%__MODULE__{base_path: base_path} = fs, path) do
     with {:ok, resolved_path} <- resolve_path(fs, path) do
-      files = collect_files_recursively(resolved_path, base_path)
+      files = fs |> walk_files(resolved_path) |> Enum.map(&Path.relative_to(&1.path, base_path))
       {:ok, files}
     end
   end
 
-  defp collect_files_recursively(dir, base_path) do
-    case File.ls(dir) do
-      {:ok, entries} ->
-        Enum.flat_map(entries, fn entry ->
-          full_path = Path.join(dir, entry)
+  defp walk_files(%__MODULE__{base_path: base_path}, resolved_path) do
+    for {_directory, entries} <- Sandbox.walk(base_path, existing(base_path, resolved_path)),
+        entry <- entries,
+        entry.type != :directory,
+        do: entry
+  end
 
-          if File.dir?(full_path) do
-            collect_files_recursively(full_path, base_path)
-          else
-            [Path.relative_to(full_path, base_path)]
-          end
-        end)
-
-      {:error, _} ->
-        []
+  defp existing(base_path, path) do
+    case Sandbox.entry(base_path, path) do
+      {:ok, entry} -> [entry]
+      {:error, _reason} -> []
     end
   end
 
   @doc """
-  Finds files matching a glob pattern.
+  Finds files and directories whose path matches a glob pattern.
+
+  The pattern has the meaning that `Path.wildcard/1` gives it. Matches outside the sandbox
+  are left out of the result, whether they are reached with `..` or through a link.
   """
   @spec find_files_by_glob(t(), String.t(), String.t()) ::
           {:ok, list(String.t())} | {:error, String.t()}
   def find_files_by_glob(%__MODULE__{base_path: base_path} = fs, path, pattern) do
-    with {:ok, resolved_path} <- resolve_path(fs, path) do
-      glob_pattern = Path.join(resolved_path, pattern)
-
+    with {:ok, resolved_path} <- resolve_path(fs, path),
+         {:ok, steps} <- Glob.parse(pattern) do
       files =
-        glob_pattern
-        |> Path.wildcard()
-        |> Enum.map(&Path.relative_to(&1, base_path))
+        steps
+        |> Enum.reduce(existing(base_path, resolved_path), &glob_step(&1, &2, base_path))
+        |> Enum.map(&Path.relative_to(&1.path, base_path))
+        |> Enum.sort()
 
       {:ok, files}
     end
   end
+
+  defp glob_step({:go, name}, entries, base_path) do
+    entries
+    |> Enum.map(&(&1.path |> Path.join(name) |> Path.expand()))
+    |> Enum.uniq()
+    |> Enum.flat_map(&existing(base_path, &1))
+  end
+
+  defp glob_step(:descend, entries, base_path) do
+    for {directory, _entries} <- Sandbox.walk(base_path, entries, &visible?/1), do: directory
+  end
+
+  # Links can give one directory many paths. Each directory is read once, so that links
+  # that form a cycle do not multiply the work.
+  defp glob_step({:match, tokens}, entries, base_path) do
+    directories = entries |> Enum.sort_by(& &1.link?) |> Enum.uniq_by(& &1.real_path)
+
+    for directory <- directories,
+        entry <- Sandbox.entries(base_path, directory),
+        name = Path.basename(entry.path),
+        visible?(name) and Glob.match?(tokens, name),
+        do: entry
+  end
+
+  defp visible?(name), do: not String.starts_with?(name, ".")
 
   @doc """
   Finds files containing text matching a regex pattern.
@@ -119,7 +162,12 @@ defmodule Mojentic.LLM.Tools.FilesystemGateway do
   def find_files_containing(%__MODULE__{base_path: base_path} = fs, path, pattern) do
     with {:ok, resolved_path} <- resolve_path(fs, path),
          {:ok, regex} <- Regex.compile(pattern) do
-      files = find_matching_files(resolved_path, regex, base_path)
+      files =
+        fs
+        |> walk_files(resolved_path)
+        |> Enum.filter(&(&1.type == :regular and file_matches?(&1.path, regex)))
+        |> Enum.map(&Path.relative_to(&1.path, base_path))
+
       {:ok, files}
     else
       {:error, {reason, _}} ->
@@ -130,36 +178,10 @@ defmodule Mojentic.LLM.Tools.FilesystemGateway do
     end
   end
 
-  defp find_matching_files(dir, regex, base_path) do
-    case File.ls(dir) do
-      {:ok, entries} ->
-        Enum.flat_map(entries, fn entry ->
-          full_path = Path.join(dir, entry)
-
-          cond do
-            File.dir?(full_path) ->
-              find_matching_files(full_path, regex, base_path)
-
-            File.regular?(full_path) ->
-              case File.read(full_path) do
-                {:ok, content} ->
-                  if Regex.match?(regex, content) do
-                    [Path.relative_to(full_path, base_path)]
-                  else
-                    []
-                  end
-
-                {:error, _} ->
-                  []
-              end
-
-            true ->
-              []
-          end
-        end)
-
-      {:error, _} ->
-        []
+  defp file_matches?(path, regex) do
+    case File.read(path) do
+      {:ok, content} -> Regex.match?(regex, content)
+      {:error, _reason} -> false
     end
   end
 
@@ -171,10 +193,8 @@ defmodule Mojentic.LLM.Tools.FilesystemGateway do
   # The regex pattern is caller-supplied by design (Stacey's owner decision, 2026-11-21).
   # sobelow_skip ["DOS.Regex"]
   def find_lines_matching(fs, path, file_name, pattern) do
-    with {:ok, resolved_path} <- resolve_path(fs, path),
+    with {:ok, file_path} <- resolve_file(fs, path, file_name),
          {:ok, regex} <- Regex.compile(pattern) do
-      file_path = Path.join(resolved_path, file_name)
-
       case File.read(file_path) do
         {:ok, content} ->
           matching_lines =
@@ -205,9 +225,7 @@ defmodule Mojentic.LLM.Tools.FilesystemGateway do
   """
   @spec read(t(), String.t(), String.t()) :: {:ok, String.t()} | {:error, String.t()}
   def read(fs, path, file_name) do
-    with {:ok, resolved_path} <- resolve_path(fs, path) do
-      file_path = Path.join(resolved_path, file_name)
-
+    with {:ok, file_path} <- resolve_file(fs, path, file_name) do
       case File.read(file_path) do
         {:ok, content} -> {:ok, content}
         {:error, reason} -> {:error, "Error reading file: #{inspect(reason)}"}
@@ -220,9 +238,7 @@ defmodule Mojentic.LLM.Tools.FilesystemGateway do
   """
   @spec write(t(), String.t(), String.t(), String.t()) :: :ok | {:error, String.t()}
   def write(fs, path, file_name, content) do
-    with {:ok, resolved_path} <- resolve_path(fs, path) do
-      file_path = Path.join(resolved_path, file_name)
-
+    with {:ok, file_path} <- resolve_file(fs, path, file_name) do
       case File.write(file_path, content) do
         :ok -> :ok
         {:error, reason} -> {:error, "Error writing file: #{inspect(reason)}"}
