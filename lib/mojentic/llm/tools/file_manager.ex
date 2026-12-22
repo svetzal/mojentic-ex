@@ -7,6 +7,9 @@ defmodule Mojentic.LLM.Tools.FilesystemGateway do
   The recursive functions skip links that lead outside, lead nowhere or form a cycle, and
   visit each directory once.
 
+  Patterns can come from a model, so each search has a time limit for its pattern matching.
+  See `new/2`.
+
   Limits: the check and the use of a path are separate steps. Another process that can
   change the sandbox can replace a file or directory with a link between them. A hard link
   to an outside file looks like any other file. Where untrusted processes share the
@@ -15,20 +18,43 @@ defmodule Mojentic.LLM.Tools.FilesystemGateway do
 
   alias Mojentic.LLM.Tools.Glob
   alias Mojentic.LLM.Tools.Sandbox
+  alias Mojentic.LLM.Tools.TimeLimit
 
-  defstruct [:base_path]
+  @default_match_timeout_ms 1000
+
+  # The longest time that `receive` can wait.
+  @max_match_timeout_ms 0xFFFFFFFF
+
+  defstruct [:base_path, match_timeout_ms: @default_match_timeout_ms]
 
   @type t :: %__MODULE__{
-          base_path: String.t()
+          base_path: String.t(),
+          match_timeout_ms: pos_integer() | :infinity
         }
 
   @doc """
   Creates a new FilesystemGateway with the specified base path.
+
+  ## Options
+
+  - `:match_timeout_ms` - the longest time that one search can spend on pattern matching, in
+    milliseconds, or `:infinity`. Time to read files and directories does not count. A
+    search that takes longer gives an error, and no partial result. The default is
+    #{@default_match_timeout_ms}.
   """
-  @spec new(String.t()) :: {:ok, t()} | {:error, String.t()}
-  def new(base_path) do
+  @spec new(String.t(), match_timeout_ms: pos_integer() | :infinity) ::
+          {:ok, t()} | {:error, String.t()}
+  def new(base_path, opts \\ []) do
+    [match_timeout_ms: timeout] =
+      Keyword.validate!(opts, match_timeout_ms: @default_match_timeout_ms)
+
+    unless timeout == :infinity or (is_integer(timeout) and timeout in 1..@max_match_timeout_ms) do
+      raise ArgumentError,
+            "match_timeout_ms must be a positive integer or :infinity, got: #{inspect(timeout)}"
+    end
+
     case File.dir?(base_path) do
-      true -> {:ok, %__MODULE__{base_path: Path.expand(base_path)}}
+      true -> {:ok, %__MODULE__{base_path: Path.expand(base_path), match_timeout_ms: timeout}}
       false -> {:error, "Base path #{base_path} is not a directory"}
     end
   end
@@ -110,44 +136,79 @@ defmodule Mojentic.LLM.Tools.FilesystemGateway do
   Finds files and directories whose path matches a glob pattern.
 
   The pattern has the meaning that `Path.wildcard/1` gives it. Matches outside the sandbox
-  are left out of the result, whether they are reached with `..` or through a link.
+  are left out of the result, whether they are reached with `..` or through a link. A `..`
+  takes away the segment before it.
   """
   @spec find_files_by_glob(t(), String.t(), String.t()) ::
           {:ok, list(String.t())} | {:error, String.t()}
   def find_files_by_glob(%__MODULE__{base_path: base_path} = fs, path, pattern) do
     with {:ok, resolved_path} <- resolve_path(fs, path),
-         {:ok, steps} <- Glob.parse(pattern) do
-      files =
-        steps
-        |> Enum.reduce(existing(base_path, resolved_path), &glob_step(&1, &2, base_path))
-        |> Enum.map(&Path.relative_to(&1.path, base_path))
-        |> Enum.sort()
-
-      {:ok, files}
+         {:ok, parsed, time_left} <-
+           timed(fs, fs.match_timeout_ms, fn -> Glob.parse(pattern) end),
+         {:ok, steps} <- parsed,
+         {:ok, found} <- glob(steps, existing(base_path, resolved_path), fs, time_left) do
+      {:ok, found |> Enum.map(&Path.relative_to(&1.path, base_path)) |> Enum.sort()}
     end
   end
 
-  defp glob_step({:go, name}, entries, base_path) do
-    entries
-    |> Enum.map(&(&1.path |> Path.join(name) |> Path.expand()))
-    |> Enum.uniq()
-    |> Enum.flat_map(&existing(base_path, &1))
+  # Runs one part of the pattern matching of a search. Gives the time left for the rest.
+  defp timed(fs, time_left, fun) do
+    with {:error, :timeout} <- TimeLimit.run(time_left, fun) do
+      {:error, "The pattern matching took longer than the limit of #{fs.match_timeout_ms} ms"}
+    end
   end
 
-  defp glob_step(:descend, entries, base_path) do
-    for {directory, _entries} <- Sandbox.walk(base_path, entries, &visible?/1), do: directory
+  defp glob([], entries, _fs, _time_left), do: {:ok, entries}
+
+  defp glob([{:go, name} | steps], entries, fs, time_left) do
+    found =
+      entries
+      |> Enum.map(&(&1.path |> Path.join(name) |> Path.expand()))
+      |> Enum.uniq()
+      |> Enum.flat_map(&existing(fs.base_path, &1))
+
+    glob(steps, found, fs, time_left)
+  end
+
+  defp glob([:descend | steps], entries, fs, time_left) do
+    directories =
+      for {directory, _entries} <- Sandbox.walk(fs.base_path, entries, &visible?/1), do: directory
+
+    glob(steps, directories, fs, time_left)
   end
 
   # Links can give one directory many paths. Each directory is read once, so that links
   # that form a cycle do not multiply the work.
-  defp glob_step({:match, tokens}, entries, base_path) do
+  defp glob([{:match, tokens} | steps], entries, fs, time_left) do
     directories = entries |> Enum.sort_by(& &1.link?) |> Enum.uniq_by(& &1.real_path)
 
-    for directory <- directories,
-        entry <- Sandbox.entries(base_path, directory),
-        name = Path.basename(entry.path),
-        visible?(name) and Glob.match?(tokens, name),
-        do: entry
+    with {:ok, found, time_left} <-
+           search(directories, fs, time_left, &matching_entries(&1, tokens, fs.base_path)) do
+      glob(steps, Enum.concat(found), fs, time_left)
+    end
+  end
+
+  defp matching_entries(directory, tokens, base_path) do
+    entries = Sandbox.entries(base_path, directory)
+    fn -> Enum.filter(entries, &name_matches?(Path.basename(&1.path), tokens)) end
+  end
+
+  defp name_matches?(name, tokens), do: visible?(name) and Glob.match?(tokens, name)
+
+  # Reads each item, and matches it within the time that is left. `prepare` reads an item
+  # and gives the function that matches it. Stops at the first error.
+  defp search(items, fs, time_left, prepare) do
+    result =
+      Enum.reduce_while(items, {[], time_left}, fn item, {results, time_left} ->
+        case timed(fs, time_left, prepare.(item)) do
+          {:ok, {:error, message}, _time_left} -> {:halt, {:error, message}}
+          {:ok, result, time_left} -> {:cont, {[result | results], time_left}}
+          {:error, message} -> {:halt, {:error, message}}
+        end
+      end)
+
+    with {results, time_left} when is_list(results) <- result,
+         do: {:ok, Enum.reverse(results), time_left}
   end
 
   defp visible?(name), do: not String.starts_with?(name, ".")
@@ -155,36 +216,50 @@ defmodule Mojentic.LLM.Tools.FilesystemGateway do
   @doc """
   Finds files containing text matching a regex pattern.
 
+  Skips a file that cannot be read, or that is not valid UTF-8 when the pattern needs that.
   Gives an error, and no partial result, if the pattern reaches the match limit of the
-  regex engine.
+  regex engine or the time limit of the gateway.
   """
   @spec find_files_containing(t(), String.t(), String.t()) ::
           {:ok, list(String.t())} | {:error, String.t()}
-  # The regex pattern is caller-supplied by design (Stacey's owner decision, 2026-11-21).
-  # sobelow_skip ["DOS.Regex"]
   def find_files_containing(%__MODULE__{base_path: base_path} = fs, path, pattern) do
     with {:ok, resolved_path} <- resolve_path(fs, path),
-         {:ok, regex} <- Regex.compile(pattern),
-         {:ok, files} <-
-           fs |> walk_files(resolved_path) |> filter_matching(&file_matches?(&1, regex)) do
-      {:ok, Enum.map(files, &Path.relative_to(&1.path, base_path))}
-    else
-      {:error, {reason, _}} ->
-        {:error, "Invalid regex pattern: #{inspect(reason)}"}
-
-      {:error, reason} ->
-        {:error, reason}
+         {:ok, regex, time_left} <- compile(fs, pattern),
+         {:ok, found, _time_left} <-
+           fs
+           |> walk_files(resolved_path)
+           |> Enum.filter(&(&1.type == :regular))
+           |> search(fs, time_left, &matching_file(&1.path, regex)) do
+      {:ok, found |> Enum.concat() |> Enum.map(&Path.relative_to(&1, base_path))}
     end
   end
 
-  defp file_matches?(%{type: :regular, path: path}, regex) do
+  defp matching_file(path, regex) do
     case File.read(path) do
-      {:ok, content} -> text_matches?(content, regex)
-      {:error, _reason} -> {:ok, false}
+      {:ok, content} -> fn -> match_file(path, content, regex) end
+      {:error, _reason} -> fn -> [] end
     end
   end
 
-  defp file_matches?(_special_file, _regex), do: {:ok, false}
+  defp match_file(path, content, regex) do
+    case text_matches?(content, regex) do
+      {:ok, true} -> [path]
+      {:ok, false} -> []
+      {:error, :not_utf8} -> []
+      {:error, message} -> {:error, message}
+    end
+  end
+
+  # The regex pattern is caller-supplied by design (Stacey's owner decision, 2026-11-21).
+  # The time limit of the gateway bounds the work.
+  # sobelow_skip ["DOS.Regex"]
+  defp compile(fs, pattern) do
+    case timed(fs, fs.match_timeout_ms, fn -> Regex.compile(pattern) end) do
+      {:ok, {:ok, regex}, time_left} -> {:ok, regex, time_left}
+      {:ok, {:error, {reason, _}}, _} -> {:error, "Invalid regex pattern: #{inspect(reason)}"}
+      {:error, message} -> {:error, message}
+    end
+  end
 
   # The regex engine stops a match after a fixed number of steps. The answer is unknown
   # then. Depending on the Elixir version, Regex.match?/2 raises or gives false, so this
@@ -200,15 +275,39 @@ defmodule Mojentic.LLM.Tools.FilesystemGateway do
       {:error, reason} ->
         {:error, "The regex pattern is too complex for this text: #{inspect(reason)}"}
     end
+  rescue
+    # A pattern can switch the engine to UTF-8, which then refuses other text.
+    error in ArgumentError ->
+      if String.valid?(text), do: reraise(error, __STACKTRACE__), else: {:error, :not_utf8}
   end
 
-  # Keeps the items that match, and stops at the first error.
-  defp filter_matching(items, matches?) do
+  @doc """
+  Finds all lines in a file matching a regex pattern.
+
+  Gives an error, and no partial result, if the pattern reaches the match limit of the
+  regex engine or the time limit of the gateway, or if it needs valid UTF-8 and the file has
+  other text.
+  """
+  @spec find_lines_matching(t(), String.t(), String.t(), String.t()) ::
+          {:ok, list(map())} | {:error, String.t()}
+  def find_lines_matching(fs, path, file_name, pattern) do
+    with {:ok, file_path} <- resolve_file(fs, path, file_name),
+         {:ok, regex, time_left} <- compile(fs, pattern),
+         {:ok, content} <- read_file(file_path, "Error reading file #{file_name}"),
+         {:ok, lines, _time_left} <- timed(fs, time_left, fn -> match_lines(content, regex) end) do
+      lines
+    end
+  end
+
+  defp match_lines(content, regex) do
+    lines = content |> String.split("\n") |> Enum.with_index(1)
+
     result =
-      Enum.reduce_while(items, [], fn item, found ->
-        case matches?.(item) do
-          {:ok, true} -> {:cont, [item | found]}
+      Enum.reduce_while(lines, [], fn {line, number}, found ->
+        case text_matches?(line, regex) do
+          {:ok, true} -> {:cont, [%{line_number: number, content: line} | found]}
           {:ok, false} -> {:cont, found}
+          {:error, :not_utf8} -> {:halt, {:error, "Line #{number} is not valid UTF-8"}}
           {:error, message} -> {:halt, {:error, message}}
         end
       end)
@@ -216,38 +315,9 @@ defmodule Mojentic.LLM.Tools.FilesystemGateway do
     with found when is_list(found) <- result, do: {:ok, Enum.reverse(found)}
   end
 
-  @doc """
-  Finds all lines in a file matching a regex pattern.
-
-  Gives an error, and no partial result, if the pattern reaches the match limit of the
-  regex engine.
-  """
-  @spec find_lines_matching(t(), String.t(), String.t(), String.t()) ::
-          {:ok, list(map())} | {:error, String.t()}
-  # The regex pattern is caller-supplied by design (Stacey's owner decision, 2026-11-21).
-  # sobelow_skip ["DOS.Regex"]
-  def find_lines_matching(fs, path, file_name, pattern) do
-    with {:ok, file_path} <- resolve_file(fs, path, file_name),
-         {:ok, regex} <- Regex.compile(pattern) do
-      case File.read(file_path) do
-        {:ok, content} ->
-          lines = content |> String.split("\n") |> Enum.with_index(1)
-
-          with {:ok, matching} <-
-                 filter_matching(lines, fn {line, _number} -> text_matches?(line, regex) end) do
-            {:ok,
-             Enum.map(matching, fn {line, number} -> %{line_number: number, content: line} end)}
-          end
-
-        {:error, reason} ->
-          {:error, "Error reading file #{file_name}: #{inspect(reason)}"}
-      end
-    else
-      {:error, {reason, _}} ->
-        {:error, "Invalid regex pattern: #{inspect(reason)}"}
-
-      {:error, reason} ->
-        {:error, reason}
+  defp read_file(file_path, error_prefix) do
+    with {:error, reason} <- File.read(file_path) do
+      {:error, "#{error_prefix}: #{inspect(reason)}"}
     end
   end
 
@@ -257,10 +327,7 @@ defmodule Mojentic.LLM.Tools.FilesystemGateway do
   @spec read(t(), String.t(), String.t()) :: {:ok, String.t()} | {:error, String.t()}
   def read(fs, path, file_name) do
     with {:ok, file_path} <- resolve_file(fs, path, file_name) do
-      case File.read(file_path) do
-        {:ok, content} -> {:ok, content}
-        {:error, reason} -> {:error, "Error reading file: #{inspect(reason)}"}
-      end
+      read_file(file_path, "Error reading file")
     end
   end
 

@@ -20,7 +20,8 @@ defmodule Mojentic.LLM.Tools.FileManagerTest do
       File.rm_rf!(base_path)
     end)
 
-    {:ok, fs} = FilesystemGateway.new(base_path)
+    # Real matching must not race the real time limit. The time limit has its own tests.
+    {:ok, fs} = FilesystemGateway.new(base_path, match_timeout_ms: :infinity)
     %{fs: fs, base_path: base_path}
   end
 
@@ -282,7 +283,8 @@ defmodule Mojentic.LLM.Tools.FileManagerTest do
 
     test "in the base path itself work", %{base_path: base_path, link: link} do
       link.("sub", "base_link")
-      {:ok, fs} = FilesystemGateway.new(Path.join(base_path, "base_link"))
+      base_link = Path.join(base_path, "base_link")
+      {:ok, fs} = FilesystemGateway.new(base_link, match_timeout_ms: :infinity)
 
       assert {:ok, "public content"} = FilesystemGateway.read(fs, ".", "inside.txt")
       assert {:ok, ["inside.txt"]} = FilesystemGateway.list_all_files(fs, ".")
@@ -308,6 +310,28 @@ defmodule Mojentic.LLM.Tools.FileManagerTest do
 
       assert {:ok, %FilesystemGateway{base_path: ^normalized_base}} =
                FilesystemGateway.new(Path.join(base_path, "."))
+    end
+  end
+
+  describe "FilesystemGateway.new/2" do
+    test "sets the time limit for pattern matching", %{base_path: base_path} do
+      assert {:ok, %{match_timeout_ms: 1000}} = FilesystemGateway.new(base_path)
+      assert %FilesystemGateway{base_path: base_path}.match_timeout_ms == 1000
+
+      for limit <- [1, 5000, :infinity] do
+        assert {:ok, %{match_timeout_ms: ^limit}} =
+                 FilesystemGateway.new(base_path, match_timeout_ms: limit)
+      end
+    end
+
+    test "refuses a limit that is not positive", %{base_path: base_path} do
+      for limit <- [0, -1, 1.5, nil, 0x100000000] do
+        assert_raise ArgumentError, ~r/match_timeout_ms/, fn ->
+          FilesystemGateway.new(base_path, match_timeout_ms: limit)
+        end
+      end
+
+      assert_raise ArgumentError, fn -> FilesystemGateway.new(base_path, match_timeout: 5) end
     end
   end
 
@@ -642,6 +666,29 @@ defmodule Mojentic.LLM.Tools.FileManagerTest do
     test "still finds text that needs few steps", %{fs: fs} do
       assert {:ok, [%{line_number: 1, content: "aaa"}]} =
                FilesystemGateway.find_lines_matching(fs, ".", "fine.txt", @stalling_pattern)
+    end
+  end
+
+  describe "a pattern that needs valid UTF-8" do
+    setup %{base_path: base_path} do
+      File.write!(Path.join(base_path, "latin1.txt"), <<"first\ncaf", 0xE9>>)
+      File.write!(Path.join(base_path, "utf8.txt"), "café")
+      :ok
+    end
+
+    test "skips other files in a search of files", %{fs: fs} do
+      assert {:ok, ["utf8.txt"]} =
+               FilesystemGateway.find_files_containing(fs, ".", "(*UTF8)caf")
+    end
+
+    test "gives an error for a line with other text", %{fs: fs} do
+      assert {:error, "Line 2 is not valid UTF-8"} =
+               FilesystemGateway.find_lines_matching(fs, ".", "latin1.txt", "(*UTF8)caf")
+    end
+
+    test "does not change the search with other patterns", %{fs: fs} do
+      assert {:ok, [%{line_number: 2}]} =
+               FilesystemGateway.find_lines_matching(fs, ".", "latin1.txt", "caf")
     end
   end
 

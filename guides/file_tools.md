@@ -71,7 +71,8 @@ such as a container.
 
 A glob has the meaning that `Path.wildcard/1` gives it. `*` stands for any text in one name, `?`
 for one character, `[a-z]` for one character of a set and `{ex,exs}` for one of the alternatives.
-`**` searches all subdirectories. Wildcards do not find names that start with a dot.
+`**` searches all subdirectories. Wildcards do not find names that start with a dot. A `..` takes
+away the segment before it.
 
 Matches outside the sandbox are left out of the result. A pattern that is not valid gives an error.
 
@@ -80,18 +81,20 @@ Matches outside the sandbox are left out of the result. A pattern that is not va
 The regular expression comes from the caller, and thus from the model. The regex engine stops a
 match that needs too many steps. The search then gives an error, and no partial result.
 
-That limit is for one attempt to match, not for a whole search. A slow pattern on a long text or
-on many lines can thus take a very long time. The search does not block other processes. If you
-do not control the patterns, give the tools a time limit:
+A pattern can ask the engine for UTF-8 text. Then `find_files_containing` skips a file that is not
+valid UTF-8, and `find_lines_matching` gives an error.
+
+### Time limit
+
+Some patterns take a very long time to match. Each search with a glob or a regular expression can
+thus spend at most 1000 ms on matching. Time to read files and directories does not count. A
+search that passes the limit gives an error, and no partial result. Change the limit for large
+directories:
 
 ```elixir
-alias Mojentic.LLM.Tools.ParallelToolRunner
-
-broker =
-  Broker.new("qwen3:32b", Mojentic.LLM.Gateways.Ollama,
-    tool_runner: ParallelToolRunner.new(timeout: 5_000)
-  )
+{:ok, files} = FilesystemGateway.new("./workspace", match_timeout_ms: 5_000)
 ```
 
-A tool that passes the time limit is stopped, and the model gets an error. The limit applies to
-every tool of that broker. There is no time limit by default.
+Use `:infinity` for no limit, only if you control the patterns.
+
+The matching runs in a process of its own, which stops at the limit or when the caller stops.

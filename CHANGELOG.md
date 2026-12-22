@@ -18,10 +18,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   lead outside, lead nowhere or form a cycle. They visit each directory once, so files in a
   linked directory are no longer listed a second time.
 - `find_files_by_glob/3` does not list anything outside the sandbox, whatever the pattern.
-  Patterns keep their meaning. An invalid pattern gives an error and does not raise.
+  Patterns keep their meaning, but a `..` takes away the segment before it. An invalid
+  pattern gives an error and does not raise.
 - `find_files_containing/3` and `find_lines_matching/4` give an error when a regex pattern
   reaches the match limit of the regex engine, and so do their tools. Before, the result
   depended on the Elixir version: an exception, or a result without the text.
+- Each pattern search of `FilesystemGateway`, with a glob or a regular expression, has a time
+  limit for its matching. A search that passes it gives an error, which the tools return. The
+  default is 1000 ms. Set `:match_timeout_ms` in the new `FilesystemGateway.new/2` to change it.
+- A regex pattern that needs valid UTF-8 no longer raises for other text.
+  `find_files_containing/3` skips the file, and `find_lines_matching/4` gives an error.
 
 ## [4.0.0] - 2026-12-14
 

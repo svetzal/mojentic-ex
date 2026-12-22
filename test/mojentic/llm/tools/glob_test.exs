@@ -56,7 +56,13 @@ defmodule Mojentic.LLM.Tools.GlobTest do
 
     test "sees an escaped parent segment as a parent segment" do
       assert Glob.parse("\\.\\./*") == Glob.parse("../*")
-      assert {:ok, [{:match, [:star]}, {:go, ".."}]} = Glob.parse("*/\\..")
+    end
+
+    test "takes away the segment before a parent segment" do
+      assert Glob.parse("*/\\../a") == Glob.parse("a")
+      assert Glob.parse("lib/**/x/../*.ex") == Glob.parse("lib/**/*.ex")
+      assert Glob.parse("a/../../b") == {:ok, [{:go, ".."}, {:go, "b"}]}
+      assert Glob.parse("../../*/..") == {:ok, [{:go, ".."}, {:go, ".."}]}
     end
 
     test "refuses a brace that is not closed" do

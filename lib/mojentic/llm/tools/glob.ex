@@ -34,10 +34,16 @@ defmodule Mojentic.LLM.Tools.Glob do
 
   defp parse_segments([segment | rest], parsed) do
     case tokens(String.to_charlist(segment), []) do
+      {:ok, ~c".."} -> parse_segments(rest, parent(parsed))
       {:ok, tokens} -> parse_segments(rest, [tokens | parsed])
       :error -> :error
     end
   end
+
+  # A `..` takes away the segment before it, as in every path that the gateway reads. A
+  # pattern can thus not go up and down again to search the same directories many times.
+  defp parent([segment | parsed]) when segment != ~c"..", do: parsed
+  defp parent(parsed), do: [~c".." | parsed]
 
   defp literal?(segment), do: is_list(segment) and Enum.all?(segment, &is_integer/1)
 
@@ -46,7 +52,6 @@ defmodule Mojentic.LLM.Tools.Glob do
   defp steps([:descend]), do: [:descend, {:match, [:star]}]
   defp steps([:descend, :descend | rest]), do: [:descend, {:match, [:star]} | steps(rest)]
   defp steps([:descend | rest]), do: [:descend | steps(rest)]
-  defp steps([~c".." | rest]), do: [{:go, ".."} | steps(rest)]
   defp steps([tokens | rest]), do: [{:match, tokens} | steps(rest)]
 
   defp tokens([], parsed), do: {:ok, Enum.reverse(parsed)}
