@@ -154,6 +154,9 @@ defmodule Mojentic.LLM.Tools.FilesystemGateway do
 
   @doc """
   Finds files containing text matching a regex pattern.
+
+  Gives an error, and no partial result, if the pattern reaches the match limit of the
+  regex engine.
   """
   @spec find_files_containing(t(), String.t(), String.t()) ::
           {:ok, list(String.t())} | {:error, String.t()}
@@ -161,14 +164,10 @@ defmodule Mojentic.LLM.Tools.FilesystemGateway do
   # sobelow_skip ["DOS.Regex"]
   def find_files_containing(%__MODULE__{base_path: base_path} = fs, path, pattern) do
     with {:ok, resolved_path} <- resolve_path(fs, path),
-         {:ok, regex} <- Regex.compile(pattern) do
-      files =
-        fs
-        |> walk_files(resolved_path)
-        |> Enum.filter(&(&1.type == :regular and file_matches?(&1.path, regex)))
-        |> Enum.map(&Path.relative_to(&1.path, base_path))
-
-      {:ok, files}
+         {:ok, regex} <- Regex.compile(pattern),
+         {:ok, files} <-
+           fs |> walk_files(resolved_path) |> filter_matching(&file_matches?(&1, regex)) do
+      {:ok, Enum.map(files, &Path.relative_to(&1.path, base_path))}
     else
       {:error, {reason, _}} ->
         {:error, "Invalid regex pattern: #{inspect(reason)}"}
@@ -178,15 +177,50 @@ defmodule Mojentic.LLM.Tools.FilesystemGateway do
     end
   end
 
-  defp file_matches?(path, regex) do
+  defp file_matches?(%{type: :regular, path: path}, regex) do
     case File.read(path) do
-      {:ok, content} -> Regex.match?(regex, content)
-      {:error, _reason} -> false
+      {:ok, content} -> text_matches?(content, regex)
+      {:error, _reason} -> {:ok, false}
     end
+  end
+
+  defp file_matches?(_special_file, _regex), do: {:ok, false}
+
+  # The regex engine stops a match after a fixed number of steps. The answer is unknown
+  # then. Depending on the Elixir version, Regex.match?/2 raises or gives false, so this
+  # asks the engine for the reason.
+  defp text_matches?(text, regex) do
+    case :re.run(text, Regex.re_pattern(regex), [:report_errors, {:capture, :none}]) do
+      :match ->
+        {:ok, true}
+
+      :nomatch ->
+        {:ok, false}
+
+      {:error, reason} ->
+        {:error, "The regex pattern is too complex for this text: #{inspect(reason)}"}
+    end
+  end
+
+  # Keeps the items that match, and stops at the first error.
+  defp filter_matching(items, matches?) do
+    result =
+      Enum.reduce_while(items, [], fn item, found ->
+        case matches?.(item) do
+          {:ok, true} -> {:cont, [item | found]}
+          {:ok, false} -> {:cont, found}
+          {:error, message} -> {:halt, {:error, message}}
+        end
+      end)
+
+    with found when is_list(found) <- result, do: {:ok, Enum.reverse(found)}
   end
 
   @doc """
   Finds all lines in a file matching a regex pattern.
+
+  Gives an error, and no partial result, if the pattern reaches the match limit of the
+  regex engine.
   """
   @spec find_lines_matching(t(), String.t(), String.t(), String.t()) ::
           {:ok, list(map())} | {:error, String.t()}
@@ -197,16 +231,13 @@ defmodule Mojentic.LLM.Tools.FilesystemGateway do
          {:ok, regex} <- Regex.compile(pattern) do
       case File.read(file_path) do
         {:ok, content} ->
-          matching_lines =
-            content
-            |> String.split("\n")
-            |> Enum.with_index(1)
-            |> Enum.filter(fn {line, _} -> Regex.match?(regex, line) end)
-            |> Enum.map(fn {line, line_number} ->
-              %{line_number: line_number, content: line}
-            end)
+          lines = content |> String.split("\n") |> Enum.with_index(1)
 
-          {:ok, matching_lines}
+          with {:ok, matching} <-
+                 filter_matching(lines, fn {line, _number} -> text_matches?(line, regex) end) do
+            {:ok,
+             Enum.map(matching, fn {line, number} -> %{line_number: number, content: line} end)}
+          end
 
         {:error, reason} ->
           {:error, "Error reading file #{file_name}: #{inspect(reason)}"}

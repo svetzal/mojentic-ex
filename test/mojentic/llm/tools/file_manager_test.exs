@@ -600,6 +600,51 @@ defmodule Mojentic.LLM.Tools.FileManagerTest do
     end
   end
 
+  describe "a pattern that reaches the match limit of the regex engine" do
+    # The limit counts steps, not time, so these results do not depend on the machine.
+    @stalling_text String.duplicate("a", 40) <> "!"
+    @stalling_pattern "^(a+)+$"
+
+    setup %{base_path: base_path} do
+      File.write!(Path.join(base_path, "fine.txt"), "aaa")
+      File.write!(Path.join(base_path, "stalling.txt"), "aaa\n" <> @stalling_text)
+      File.write!(Path.join(base_path, "stalling_start.txt"), @stalling_text)
+      :ok
+    end
+
+    test "gives an error from the gateway", %{fs: fs} do
+      assert {:error, lines} =
+               FilesystemGateway.find_lines_matching(fs, ".", "stalling.txt", @stalling_pattern)
+
+      assert {:error, files} = FilesystemGateway.find_files_containing(fs, ".", @stalling_pattern)
+
+      for message <- [lines, files] do
+        assert message == "The regex pattern is too complex for this text: :match_limit"
+      end
+    end
+
+    test "gives an error from the tools", %{fs: fs} do
+      assert {:error, lines} =
+               FindLinesMatchingTool.run(FindLinesMatchingTool.new(fs), %{
+                 "path" => "stalling.txt",
+                 "pattern" => @stalling_pattern
+               })
+
+      assert {:error, files} =
+               FindFilesContainingTool.run(FindFilesContainingTool.new(fs), %{
+                 "path" => ".",
+                 "pattern" => @stalling_pattern
+               })
+
+      for message <- [lines, files], do: assert(String.contains?(message, "too complex"))
+    end
+
+    test "still finds text that needs few steps", %{fs: fs} do
+      assert {:ok, [%{line_number: 1, content: "aaa"}]} =
+               FilesystemGateway.find_lines_matching(fs, ".", "fine.txt", @stalling_pattern)
+    end
+  end
+
   describe "FilesystemGateway.read/3" do
     test "reads file content", %{fs: fs, base_path: base_path} do
       content = "Hello, World!"

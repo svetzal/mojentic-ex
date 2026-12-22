@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   linked directory are no longer listed a second time.
 - `find_files_by_glob/3` does not list anything outside the sandbox, whatever the pattern.
   Patterns keep their meaning. An invalid pattern gives an error and does not raise.
+- `find_files_containing/3` and `find_lines_matching/4` give an error when a regex pattern
+  reaches the match limit of the regex engine, and so do their tools. Before, the result
+  depended on the Elixir version: an exception, or a result without the text.
 
 ## [4.0.0] - 2026-12-14
 
