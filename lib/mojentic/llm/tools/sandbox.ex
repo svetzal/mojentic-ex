@@ -130,7 +130,7 @@ defmodule Mojentic.LLM.Tools.Sandbox do
       base_path |> entries(directory) |> Enum.filter(&keep?.(Path.basename(&1.path)))
     end
 
-    visit(starts, [], MapSet.new(), list, [])
+    visit(starts, [], %{}, list, [])
   end
 
   defp visit([], [], _visited, _list, found), do: Enum.reverse(found)
@@ -139,7 +139,7 @@ defmodule Mojentic.LLM.Tools.Sandbox do
     do: visit(Enum.reverse(linked), [], visited, list, found)
 
   defp visit([directory | rest], linked, visited, list, found) do
-    if MapSet.member?(visited, directory.real_path) do
+    if is_map_key(visited, directory.real_path) do
       visit(rest, linked, visited, list, found)
     else
       entries = list.(directory)
@@ -152,7 +152,7 @@ defmodule Mojentic.LLM.Tools.Sandbox do
       visit(
         children ++ rest,
         Enum.reverse(links, linked),
-        MapSet.put(visited, directory.real_path),
+        Map.put(visited, directory.real_path, true),
         list,
         [{directory, entries} | found]
       )
